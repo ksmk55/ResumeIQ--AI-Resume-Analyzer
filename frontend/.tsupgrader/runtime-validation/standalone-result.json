@@ -1,0 +1,160 @@
+{
+  "planHash": "0d317299fc609e433bb95f7720235c72af782a514e6f77df521a28731fb53846",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-05T17:13:51.7161687Z",
+  "retryCount": 2,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "typecheck",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E resumeiq-frontend@0.1.0 typecheck\r\n\u003E tsc --noEmit\r\n\r\n",
+        "durationMs": 4521
+      },
+      {
+        "name": "lint",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E resumeiq-frontend@0.1.0 lint\r\n\u003E eslint .\r\n\r\n",
+        "durationMs": 33306
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E resumeiq-frontend@0.1.0 test\r\n\u003E vitest run\r\n\r\n\r\n RUN  v5.1.2 C:/Workspace/WebDev/ResumeIQ/frontend\r\n\r\n\r\n Test Files  15 passed (15)\r\n      Tests  49 passed (49)\r\n   Start at  22:43:15\r\n   Duration  18.29s (import 36%, setup 19%, environment 18%, tests 13%, transform 13%)\r\n\r\n",
+        "durationMs": 20187,
+        "testResults": {
+          "testFramework": "vitest",
+          "runnerDetectedFrom": "package_json",
+          "testsTotal": 49,
+          "testsPassed": 49,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": false
+        }
+      },
+      {
+        "name": "production-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E resumeiq-frontend@0.1.0 build\r\n\u003E next build\r\n\r\n\u25B2 Next.js 16.5.0 (Turbopack)\r\n- Environments: .env.local\r\n\u2713 Running next.config.ts took 44ms\r\n- Experiments (use with caution):\r\n  \u00B7 turbopackPluginRuntimeStrategy: \u0022workerThreads\u0022\r\n\r\n  Creating an optimized production build ...\r\n\u2713 Compiled successfully in 1177ms\r\n  Running TypeScript ...\r\n  Finished TypeScript in 2.9s ...\r\n  Collecting page data using 23 workers ...\r\n  Generating static pages using 23 workers (0/20) ...\r\n  Generating static pages using 23 workers (5/20) \r\n  Generating static pages using 23 workers (10/20) \r\n  Generating static pages using 23 workers (15/20) \r\n\u2713 Generating static pages using 23 workers (20/20) in 2.5s\r\n  Finalizing page optimization ...\r\n\r\nRoute (app)\r\n\u250C \u25CB /\r\n\u251C \u25CB /_not-found\r\n\u251C \u0192 /analysis\r\n\u251C \u0192 /analysis/[id]\r\n\u251C \u0192 /api/ai/analyze-ats\r\n\u251C \u0192 /api/ai/match-job\r\n\u251C \u0192 /api/ai/parse-resume\r\n\u251C \u0192 /api/ai/recommendations\r\n\u251C \u0192 /api/analyses\r\n\u251C \u0192 /api/analyses/[id]\r\n\u251C \u0192 /api/auth/[...nextauth]\r\n\u251C \u0192 /api/auth/forgot-password\r\n\u251C \u0192 /api/auth/login\r\n\u251C \u0192 /api/auth/logout\r\n\u251C \u0192 /api/auth/register\r\n\u251C \u0192 /api/auth/reset-password\r\n\u251C \u0192 /api/dashboard\r\n\u251C \u0192 /api/health\r\n\u251C \u0192 /api/jobs\r\n\u251C \u0192 /api/profile\r\n\u251C \u0192 /api/resumes\r\n\u251C \u0192 /api/resumes/[id]\r\n\u251C \u0192 /api/resumes/upload\r\n\u251C \u0192 /dashboard\r\n\u251C \u25CB /forgot-password\r\n\u251C \u0192 /history\r\n\u251C \u0192 /jobs\r\n\u251C \u0192 /login\r\n\u251C \u0192 /register\r\n\u251C \u25CB /reset-password\r\n\u251C \u0192 /resumes\r\n\u251C \u0192 /resumes/upload\r\n\u2514 \u0192 /settings\r\n\r\n\r\n\u0192 Proxy (Middleware)\r\n\r\n\u25CB  (Static)   prerendered as static content\r\n\u0192  (Dynamic)  server-rendered on demand\r\n\r\n",
+        "durationMs": 17322
+      },
+      {
+        "name": "home-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": true,
+        "skippedReason": "devServer never became ready: devServer process exited before http://localhost:3010/ responded (exit=1). Output:\n\r\n\u003E resumeiq-frontend@0.1.0 dev\r\n\u003E next dev --turbopack --port 3010\r\n\r\n\u25B2 Next.js 16.5.0 (Turbopack)\r\n- Local:         http://localhost:3010\r\n- Network:       http://192.168.0.102:3010\r\n- Environments: .env.local\r\n\u2713 Ready in 1357ms\r\n\u2713 Running next.config.ts took 192ms\r\n\u2A2F Another next dev server is already running.\r\n\r\n- Local:        http://localhost:3000\r\n- PID:          34520\r\n- Dir:          C:\\Workspace\\WebDev\\ResumeIQ\\frontend\r\n- Log:          .next\\dev\\logs\\next-development.log\r\n\r\nYou can access the existing server at http://localhost:3000,\r\nor run taskkill /PID 34520 /F to stop it and start a new one.\r\n\u001B[?25h\r\n",
+        "exitCode": null,
+        "outputSample": "",
+        "durationMs": 0
+      },
+      {
+        "name": "health-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": true,
+        "skippedReason": "devServer never became ready: devServer process exited before http://localhost:3010/ responded (exit=1). Output:\n\r\n\u003E resumeiq-frontend@0.1.0 dev\r\n\u003E next dev --turbopack --port 3010\r\n\r\n\u25B2 Next.js 16.5.0 (Turbopack)\r\n- Local:         http://localhost:3010\r\n- Network:       http://192.168.0.102:3010\r\n- Environments: .env.local\r\n\u2713 Ready in 1357ms\r\n\u2713 Running next.config.ts took 192ms\r\n\u2A2F Another next dev server is already running.\r\n\r\n- Local:        http://localhost:3000\r\n- PID:          34520\r\n- Dir:          C:\\Workspace\\WebDev\\ResumeIQ\\frontend\r\n- Log:          .next\\dev\\logs\\next-development.log\r\n\r\nYou can access the existing server at http://localhost:3000,\r\nor run taskkill /PID 34520 /F to stop it and start a new one.\r\n\u001B[?25h\r\n",
+        "exitCode": null,
+        "outputSample": "",
+        "durationMs": 0
+      }
+    ],
+    "executions": [
+      {
+        "source": "devServer",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "dev",
+          "--",
+          "--port",
+          "3010"
+        ],
+        "cwd": "C:\\Workspace\\WebDev\\ResumeIQ\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "typecheck",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "typecheck"
+        ],
+        "cwd": "C:\\Workspace\\WebDev\\ResumeIQ\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "lint",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "lint"
+        ],
+        "cwd": "C:\\Workspace\\WebDev\\ResumeIQ\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "test"
+        ],
+        "cwd": "C:\\Workspace\\WebDev\\ResumeIQ\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "production-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "C:\\Workspace\\WebDev\\ResumeIQ\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}
