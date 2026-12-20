@@ -16,6 +16,7 @@ export function ThemeToggle() {
       type="button"
       variant="outline"
       size="icon"
+      className="relative"
       onClick={toggle}
       aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}
       title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}

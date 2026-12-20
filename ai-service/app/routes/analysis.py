@@ -1,4 +1,4 @@
-"""ATS heuristic compatibility scoring route."""
+"""ATS heuristic compatibility scoring and job matching routes."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -28,7 +28,7 @@ router = APIRouter(tags=["ATS Scoring"])
     dependencies=[Depends(verify_internal_api_key)],
     summary="Compute transparent heuristic ATS compatibility score for a resume",
 )
-async def analyze_resume_ats(payload: AtsAnalyzeRequest) -> AtsAnalyzeResponse:
+def analyze_resume_ats(payload: AtsAnalyzeRequest) -> AtsAnalyzeResponse:
     """Clean untrusted resume text and run weighted 8-category ATS evaluation."""
     cleaned = clean_extracted_text(payload.extracted_text)
     if len(cleaned) < 20:
@@ -58,7 +58,7 @@ async def analyze_resume_ats(payload: AtsAnalyzeRequest) -> AtsAnalyzeResponse:
     dependencies=[Depends(verify_internal_api_key)],
     summary="Compare resume against a target job description using TF-IDF & NLP",
 )
-async def match_resume_job_description(payload: JobMatchRequest) -> JobMatchResponse:
+def match_resume_job_description(payload: JobMatchRequest) -> JobMatchResponse:
     """Compute TF-IDF cosine similarity, skill gaps, and compatibility scores."""
     cleaned_resume = clean_extracted_text(payload.extracted_text)
     cleaned_jd = clean_extracted_text(payload.job_description)

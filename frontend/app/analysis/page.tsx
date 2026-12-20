@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FileSearch } from "lucide-react";
+import { AlertTriangle, FileSearch } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { AnalysisReportView } from "@/components/analysis/analysis-report-view";
 import { AtsAnalysisLauncher } from "@/components/analysis/ats-analysis-launcher";
@@ -8,43 +8,51 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { requirePageAuth } from "@/lib/auth/session";
 import {
   getLatestUserAnalysisSummary,
-  listUserResumes,
+  listUserResumeOptions,
 } from "@/services/database";
-import type { AnalysisSummary, ResumeRecord } from "@/types";
+import type { AnalysisSummary, ResumeOption } from "@/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function AnalysisOverviewPage() {
+export default async function AnalysisOverviewPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ resumeId?: string }>;
+}) {
   const authUser = await requirePageAuth("/analysis");
+  const resolvedParams = searchParams ? await searchParams : {};
 
   let latestAnalysis: AnalysisSummary | null = null;
-  let resumes: ResumeRecord[] = [];
+  let resumes: ResumeOption[] = [];
+  let dbError = false;
 
   try {
-    const [latest, resumeResult] = await Promise.all([
+    const [latest, resumeOptions] = await Promise.all([
       getLatestUserAnalysisSummary(authUser.id),
-      listUserResumes(authUser.id, { page: 1, limit: 20, skip: 0 }),
+      listUserResumeOptions(authUser.id, 100),
     ]);
     latestAnalysis = latest;
-    resumes = resumeResult.items.map((doc) => ({
-      id: doc._id,
-      title: doc.title,
-      fileName: doc.fileName,
-      fileType: doc.fileType,
-      fileSizeBytes: doc.fileSizeBytes,
-      parsedData: doc.parsedData,
-      createdAt: doc.createdAt.toISOString(),
-      updatedAt: doc.updatedAt.toISOString(),
-    }));
+    resumes = resumeOptions;
   } catch {
+    dbError = true;
     latestAnalysis = null;
     resumes = [];
   }
+
+  const defaultResumeId =
+    resolvedParams.resumeId && resumes.some((r) => r.id === resolvedParams.resumeId)
+      ? resolvedParams.resumeId
+      : latestAnalysis?.resumeId;
 
   return (
     <AppShell
       title="Resume Analysis"
       description="Extracted profile structure, transparent 8-category ATS score breakdown, and improvement suggestions"
+      user={{
+        name: authUser.name,
+        email: authUser.email,
+        provider: authUser.provider,
+      }}
       actions={
         <Link
           href="/history"
@@ -55,9 +63,21 @@ export default async function AnalysisOverviewPage() {
       }
     >
       <div className="space-y-6">
+        {dbError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Could not load your saved resumes or latest analysis because the database is temporarily unavailable.
+            </span>
+          </div>
+        ) : null}
+
         <AtsAnalysisLauncher
           resumes={resumes}
-          defaultResumeId={latestAnalysis?.resumeId}
+          defaultResumeId={defaultResumeId}
         />
 
         {latestAnalysis ? (

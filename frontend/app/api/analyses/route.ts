@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
+import { BadRequestError } from "@/lib/db/ownership";
 import { parsePaginationParams } from "@/lib/db/pagination";
 import {
   listUserAnalysisSummaries,
@@ -25,7 +26,18 @@ export async function GET(request: NextRequest) {
     const rawSort = params.get("sort");
     const rawSearch = params.get("search") ?? undefined;
     const rawDays = params.get("days");
-    const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : NaN;
+    const compact = params.get("compact") === "true";
+
+    let days: number | undefined;
+    if (rawDays !== null && rawDays.trim() !== "") {
+      if (!/^\d+$/.test(rawDays.trim())) {
+        throw new BadRequestError("days filter must be a positive integer.");
+      }
+      const parsedDays = Number(rawDays.trim());
+      if (parsedDays > 0) {
+        days = Math.min(parsedDays, 365);
+      }
+    }
 
     const filters: AnalysisQueryFilters = {
       search: rawSearch,
@@ -37,15 +49,14 @@ export async function GET(request: NextRequest) {
         rawSort && ALLOWED_SORTS.has(rawSort)
           ? (rawSort as AnalysisQueryFilters["sort"])
           : "date-desc",
-      ...(Number.isFinite(parsedDays) && parsedDays > 0
-        ? { days: Math.min(parsedDays, 365) }
-        : {}),
+      ...(days ? { days } : {}),
     };
 
     const result = await listUserAnalysisSummaries(
       authUser.id,
       pagination,
-      filters
+      filters,
+      compact ? { includeParsedData: false, compact: true } : undefined
     );
 
     return NextResponse.json({

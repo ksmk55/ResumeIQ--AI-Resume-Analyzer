@@ -2,7 +2,7 @@ import { metric } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
-import { BadRequestError } from "@/lib/db/ownership";
+import { assertValidObjectId, BadRequestError } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { jobMatchSchema, parseSkillTags } from "@/lib/validations/job";
@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const authUser = await requireApiAuth();
-    enforceRateLimit(request, "ai:match-job", 25, 60 * 60 * 1000);
+    enforceRateLimit(request, "ai:match-job", 25, 60 * 60 * 1000, authUser.id);
 
     let rawBody: unknown;
     try {
@@ -45,9 +45,12 @@ export async function POST(request: NextRequest) {
       jobDescription: input.description,
       requiredSkills,
       preferredSkills,
+      parsedData: resume.parsedData,
     });
 
     await connectToDatabase();
+    const resumeObjectId = assertValidObjectId(input.resumeId, "resume");
+    const ownerObjectId = assertValidObjectId(authUser.id, "user");
 
     const jobDoc = await JobDescriptionModel.create({
       userId: authUser.id,
@@ -59,42 +62,62 @@ export async function POST(request: NextRequest) {
     });
 
     const matchTitle = `${input.jobTitle} — ${input.companyName} Match`.slice(0, 180);
+    const mergedWarnings = Array.from(
+      new Set([
+        ...(resume.securityWarnings ?? []),
+        ...(matchResult.securityWarnings ?? []),
+      ])
+    );
 
-    const [, analysisDoc] = await Promise.all([
-      ResumeModel.findByIdAndUpdate(input.resumeId, {
-        $set: { parsedData: matchResult.parsedData },
-      }),
-      AnalysisModel.create({
-        userId: authUser.id,
-        resumeId: input.resumeId,
-        jobDescriptionId: jobDoc._id,
-        title: matchTitle,
-        analysisType: "job_match",
-        overallScore: matchResult.overallScore,
-        disclaimer: matchResult.disclaimer,
-        scoreBreakdown: matchResult.scoreBreakdown,
-        matchedSkills: matchResult.matchedSkills,
-        partiallyMatchedSkills: matchResult.partiallyMatchedSkills,
-        missingSkills: matchResult.missingSkills,
-        extractedKeywords: matchResult.extractedKeywords,
-        missingKeywords: matchResult.missingKeywords,
-        recommendations: matchResult.recommendations.map(
-          ({ section, priority, original, improved, reason }) => ({
-            section,
-            priority,
-            original,
-            improved,
-            reason,
-          })
+    let analysisDoc;
+    try {
+      const [, createdAnalysis] = await Promise.all([
+        ResumeModel.findOneAndUpdate(
+          { _id: resumeObjectId, userId: ownerObjectId },
+          { $set: { parsedData: matchResult.parsedData } },
+          { runValidators: true, returnDocument: "after" }
         ),
-        skillGaps: matchResult.skillGaps,
-        strengths: matchResult.strengths,
-        weaknesses: matchResult.weaknesses,
-        missingInformation: matchResult.missingInformation,
-        experienceAlignment: matchResult.experienceAlignment,
-        educationAlignment: matchResult.educationAlignment,
-      }),
-    ]);
+        AnalysisModel.create({
+          userId: authUser.id,
+          resumeId: input.resumeId,
+          jobDescriptionId: jobDoc._id,
+          title: matchTitle,
+          analysisType: "job_match",
+          overallScore: matchResult.overallScore,
+          cosineSimilarity: matchResult.cosineSimilarity,
+          disclaimer: matchResult.disclaimer,
+          scoreBreakdown: matchResult.scoreBreakdown,
+          matchedSkills: matchResult.matchedSkills,
+          partiallyMatchedSkills: matchResult.partiallyMatchedSkills,
+          missingSkills: matchResult.missingSkills,
+          extractedKeywords: matchResult.extractedKeywords,
+          missingKeywords: matchResult.missingKeywords,
+          recommendations: matchResult.recommendations.map(
+            ({ section, priority, original, improved, reason }) => ({
+              section,
+              priority,
+              original,
+              improved,
+              reason,
+            })
+          ),
+          skillGaps: matchResult.skillGaps,
+          strengths: matchResult.strengths,
+          weaknesses: matchResult.weaknesses,
+          missingInformation: matchResult.missingInformation,
+          securityWarnings: mergedWarnings,
+          experienceAlignment: matchResult.experienceAlignment,
+          educationAlignment: matchResult.educationAlignment,
+        }),
+      ]);
+      analysisDoc = createdAnalysis;
+    } catch (err) {
+      await JobDescriptionModel.findOneAndDelete({
+        _id: jobDoc._id,
+        userId: ownerObjectId,
+      }).catch(() => undefined);
+      throw err;
+    }
 
     metric("ai.match_job", 1, { outcome: "success" });
 
@@ -107,6 +130,8 @@ export async function POST(request: NextRequest) {
         title: analysisDoc.title,
         analysisType: analysisDoc.analysisType,
         overallScore: analysisDoc.overallScore,
+        cosineSimilarity:
+          analysisDoc.cosineSimilarity ?? matchResult.cosineSimilarity,
         disclaimer: analysisDoc.disclaimer,
         scoreBreakdown: analysisDoc.scoreBreakdown,
         matchedSkills: analysisDoc.matchedSkills,
@@ -119,6 +144,7 @@ export async function POST(request: NextRequest) {
         strengths: analysisDoc.strengths,
         weaknesses: analysisDoc.weaknesses,
         missingInformation: analysisDoc.missingInformation,
+        securityWarnings: analysisDoc.securityWarnings,
         experienceAlignment: analysisDoc.experienceAlignment,
         educationAlignment: analysisDoc.educationAlignment,
         createdAt: analysisDoc.createdAt ?? new Date(),

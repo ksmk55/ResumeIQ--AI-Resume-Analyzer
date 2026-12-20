@@ -1,0 +1,15 @@
+# Vercel & Next.js build artifacts
+.vercel
+.next/
+out/
+node_modules/
+coverage/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env*
+!.env.example
+
+# Private local uploads
+.uploads/

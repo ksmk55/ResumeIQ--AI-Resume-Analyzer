@@ -27,8 +27,10 @@ export async function POST(request: NextRequest) {
     await connectToDatabase();
     const user = await UserModel.findOne({ email: normalizedEmail });
 
+    // Perform constant-shape token generation regardless of account presence
+    const { rawToken, tokenHash } = generateResetToken();
+
     if (user && user.provider === "credentials") {
-      const { rawToken, tokenHash } = generateResetToken();
       user.resetTokenHash = tokenHash;
       user.resetTokenExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
       await user.save();
@@ -37,7 +39,7 @@ export async function POST(request: NextRequest) {
         const appUrl =
           process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
         console.info(
-          `[ResumeIQ Password Reset] ${normalizedEmail} -> ${appUrl}/reset-password?token=${rawToken}`
+          `[ResumeIQ Password Reset] Local dev reset URL generated: ${appUrl}/reset-password?token=${rawToken}`
         );
       }
     }

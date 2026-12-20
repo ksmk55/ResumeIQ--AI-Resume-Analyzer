@@ -11,7 +11,7 @@ router = APIRouter(tags=["Health"])
 
 
 @router.get("/health", response_model=HealthResponse, summary="Service health check")
-async def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
+def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
     """Return current liveness status and loaded NLP/service metadata."""
     _nlp, spacy_model_loaded = get_nlp_pipeline()
 

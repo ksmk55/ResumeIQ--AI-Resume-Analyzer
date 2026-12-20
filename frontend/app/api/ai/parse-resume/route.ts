@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
-import { BadRequestError } from "@/lib/db/ownership";
+import { assertValidObjectId, BadRequestError } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { ResumeModel } from "@/models";
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const authUser = await requireApiAuth();
-    enforceRateLimit(request, "ai:parse-resume", 30, 60 * 60 * 1000);
+    enforceRateLimit(request, "ai:parse-resume", 30, 60 * 60 * 1000, authUser.id);
 
     let rawBody: unknown;
     try {
@@ -42,9 +42,18 @@ export async function POST(request: NextRequest) {
     const nlpResult = await parseResumeTextViaAiService(resume.extractedText);
 
     await connectToDatabase();
-    await ResumeModel.findByIdAndUpdate(resumeId, {
-      $set: { parsedData: nlpResult.parsedData },
-    });
+    const resumeObjectId = assertValidObjectId(resumeId, "resume");
+    const ownerObjectId = assertValidObjectId(authUser.id, "user");
+    await ResumeModel.findOneAndUpdate(
+      { _id: resumeObjectId, userId: ownerObjectId },
+      {
+        $set: {
+          parsedData: nlpResult.parsedData,
+          securityWarnings: nlpResult.securityWarnings,
+        },
+      },
+      { runValidators: true, returnDocument: "after" }
+    );
 
     metric("ai.parse_resume", 1, { outcome: "success" });
 

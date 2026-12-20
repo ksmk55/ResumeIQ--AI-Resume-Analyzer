@@ -21,22 +21,31 @@ export async function POST(request: NextRequest) {
 
     const parsed = resetPasswordApiSchema.parse(rawBody);
     const tokenHash = hashResetToken(parsed.token);
+    const newPasswordHash = await hashPassword(parsed.password);
 
     await connectToDatabase();
 
-    const user = await UserModel.findOne({
-      resetTokenHash: tokenHash,
-      resetTokenExpiresAt: { $gt: new Date() },
-    }).select("+resetTokenHash +resetTokenExpiresAt +passwordHash");
+    // Atomic single-use token consumption + session revocation via tokenVersion increment
+    const updatedUser = await UserModel.findOneAndUpdate(
+      {
+        resetTokenHash: tokenHash,
+        resetTokenExpiresAt: { $gt: new Date() },
+        provider: "credentials",
+      },
+      {
+        $set: {
+          passwordHash: newPasswordHash,
+          resetTokenHash: null,
+          resetTokenExpiresAt: null,
+        },
+        $inc: { tokenVersion: 1 },
+      },
+      { returnDocument: "after" }
+    );
 
-    if (!user) {
+    if (!updatedUser) {
       throw new BadRequestError("Reset token is invalid or has expired.");
     }
-
-    user.passwordHash = await hashPassword(parsed.password);
-    user.resetTokenHash = null;
-    user.resetTokenExpiresAt = null;
-    await user.save();
 
     metric("auth.password_reset_completed", 1, { outcome: "success" });
 

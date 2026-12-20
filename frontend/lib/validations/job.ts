@@ -1,5 +1,26 @@
 import { z } from "zod";
 
+/**
+ * Split a comma- or newline-delimited list of skills into normalized unique tags.
+ */
+export function parseSkillTags(input: string): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+
+  for (const part of input.split(/[,\n]/)) {
+    const cleaned = part.trim().slice(0, 60);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(cleaned);
+      if (tags.length >= 40) break;
+    }
+  }
+
+  return tags;
+}
+
 export const jobMatchSchema = z.object({
   resumeId: z.string().min(1, "Select a resume to compare"),
   jobTitle: z
@@ -15,8 +36,13 @@ export const jobMatchSchema = z.object({
   requiredSkills: z
     .string()
     .trim()
-    .min(2, "Enter at least one required skill (comma-separated)"),
-  preferredSkills: z.string().trim().optional(),
+    .min(1, "Enter at least one required skill (comma-separated)")
+    .max(1000, "Required skills list is too long")
+    .refine(
+      (value) => parseSkillTags(value).length > 0,
+      "Enter at least one valid required skill (e.g. Python, C, TypeScript)"
+    ),
+  preferredSkills: z.string().trim().max(1000).optional(),
   description: z
     .string()
     .trim()
@@ -25,23 +51,3 @@ export const jobMatchSchema = z.object({
 });
 
 export type JobMatchInput = z.infer<typeof jobMatchSchema>;
-
-/**
- * Split a comma- or newline-delimited list of skills into normalized unique tags.
- */
-export function parseSkillTags(input: string): string[] {
-  const seen = new Set<string>();
-  const tags: string[] = [];
-
-  for (const part of input.split(/[,\n]/)) {
-    const cleaned = part.trim();
-    if (!cleaned) continue;
-    const key = cleaned.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      tags.push(cleaned);
-    }
-  }
-
-  return tags;
-}

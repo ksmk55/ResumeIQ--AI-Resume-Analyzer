@@ -7,8 +7,10 @@ import { listUserResumes } from "@/services/database";
 export async function GET(request: NextRequest) {
   try {
     const authUser = await requireApiAuth();
-    const pagination = parsePaginationParams(request.nextUrl.searchParams);
-    const result = await listUserResumes(authUser.id, pagination);
+    const params = request.nextUrl.searchParams;
+    const pagination = parsePaginationParams(params);
+    const search = params.get("search") ?? undefined;
+    const result = await listUserResumes(authUser.id, pagination, { search });
 
     return NextResponse.json({
       success: true,
@@ -19,6 +21,8 @@ export async function GET(request: NextRequest) {
           fileName: doc.fileName,
           fileType: doc.fileType,
           fileSizeBytes: doc.fileSizeBytes,
+          pageCount: doc.pageCount ?? 1,
+          securityWarnings: doc.securityWarnings ?? [],
           parsedData: doc.parsedData,
           createdAt: doc.createdAt.toISOString(),
           updatedAt: doc.updatedAt.toISOString(),

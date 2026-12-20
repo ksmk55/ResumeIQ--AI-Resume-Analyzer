@@ -4,6 +4,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,9 +22,9 @@ export function ScoreTrendChart({ data }: { data: ScoreHistoryPoint[] }) {
   }
 
   return (
-    <div className="h-[260px] w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+    <div className="h-[260px] w-full min-w-0">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <AreaChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
           <defs>
             <linearGradient id="atsGradient" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.32} />
@@ -37,13 +38,14 @@ export function ScoreTrendChart({ data }: { data: ScoreHistoryPoint[] }) {
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="date"
-            tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
             axisLine={{ stroke: "var(--border)" }}
             tickLine={false}
           />
           <YAxis
+            width={36}
             domain={[0, 100]}
-            tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
             axisLine={{ stroke: "var(--border)" }}
             tickLine={false}
           />
@@ -56,6 +58,7 @@ export function ScoreTrendChart({ data }: { data: ScoreHistoryPoint[] }) {
               fontSize: "12px",
             }}
           />
+          <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }} />
           <Area
             type="monotone"
             dataKey="atsScore"

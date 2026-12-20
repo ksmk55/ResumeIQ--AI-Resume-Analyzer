@@ -2,7 +2,7 @@ import { metric } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
-import { BadRequestError } from "@/lib/db/ownership";
+import { assertValidObjectId, BadRequestError } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { generateRecommendationsSchema } from "@/lib/validations/analysis";
@@ -21,7 +21,13 @@ export async function POST(request: NextRequest) {
 
   try {
     const authUser = await requireApiAuth();
-    enforceRateLimit(request, "ai:recommendations", 20, 60 * 60 * 1000);
+    enforceRateLimit(
+      request,
+      "ai:recommendations",
+      20,
+      60 * 60 * 1000,
+      authUser.id
+    );
 
     let rawBody: unknown;
     try {
@@ -57,6 +63,7 @@ export async function POST(request: NextRequest) {
       missingSkills: analysis.missingSkills,
       missingKeywords: analysis.missingKeywords,
       weaknesses: analysis.weaknesses,
+      parsedData: resume.parsedData,
     });
     providerTag = aiResult.provider;
 
@@ -74,25 +81,40 @@ export async function POST(request: NextRequest) {
       new Set([...(analysis.strengths ?? []), ...aiResult.strengths])
     ).slice(0, 6);
 
+    const mergedWarnings = Array.from(
+      new Set([
+        ...(analysis.securityWarnings ?? []),
+        ...(aiResult.securityWarnings ?? []),
+      ])
+    );
+
     await connectToDatabase();
-    const updatedDoc = await AnalysisModel.findByIdAndUpdate(
-      analysisId,
+    const analysisObjectId = assertValidObjectId(analysisId, "analysis");
+    const ownerObjectId = assertValidObjectId(authUser.id, "user");
+
+    const updatedDoc = await AnalysisModel.findOneAndUpdate(
+      { _id: analysisObjectId, userId: ownerObjectId },
       {
         $set: {
-          recommendations: recommendationDocs,
+          ...(recommendationDocs.length > 0
+            ? { recommendations: recommendationDocs }
+            : {}),
           ...(aiResult.skillGaps.length > 0 ? { skillGaps: aiResult.skillGaps } : {}),
           ...(mergedStrengths.length > 0 ? { strengths: mergedStrengths } : {}),
+          ...(mergedWarnings.length > 0 ? { securityWarnings: mergedWarnings } : {}),
         },
       },
-      { new: true }
+      { returnDocument: "after", runValidators: true }
     ).lean();
 
     const persistedDoc = updatedDoc ?? {
       ...analysis,
-      recommendations: recommendationDocs,
+      recommendations:
+        recommendationDocs.length > 0 ? recommendationDocs : analysis.recommendations,
       skillGaps:
         aiResult.skillGaps.length > 0 ? aiResult.skillGaps : analysis.skillGaps,
       strengths: mergedStrengths,
+      securityWarnings: mergedWarnings,
     };
 
     metric("ai.recommendations", 1, {

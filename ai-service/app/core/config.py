@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
     llm_provider: str = Field(default="auto", alias="LLM_PROVIDER")
-    gemini_model: str = Field(default="gemini-2.0-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
     openai_model: str = Field(default="gpt-4o-mini", alias="OPENAI_MODEL")
 
     model_config = SettingsConfigDict(
@@ -32,13 +32,18 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        """Parse comma-separated CORS origins, rejecting empty entries."""
+        """Parse comma-separated CORS origins, rejecting empty or wildcard entries in production."""
         origins = [
             origin.strip()
             for origin in self.allowed_origins_raw.split(",")
-            if origin.strip()
+            if origin.strip() and (origin.strip() != "*" or self.is_local_dev)
         ]
         return origins or ["http://localhost:3000"]
+
+    @property
+    def is_local_dev(self) -> bool:
+        """True only for explicitly non-production local/test environments."""
+        return self.app_env.strip().lower() in {"development", "test", "local"}
 
 
 @lru_cache

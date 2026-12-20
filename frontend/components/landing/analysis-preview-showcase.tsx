@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ArrowRight, CheckCircle2, ChevronDown, Sparkles, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,10 +8,15 @@ import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PREVIEW_ANALYSES } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
+import type { AnalysisSummary } from "@/types";
 
-const sampleAnalysis = PREVIEW_ANALYSES[0];
+export function AnalysisPreviewShowcase({
+  analysis,
+}: {
+  analysis?: AnalysisSummary;
+}) {
+  const sampleAnalysis = analysis ?? PREVIEW_ANALYSES[0];
 
-export function AnalysisPreviewShowcase() {
   return (
     <Card className="overflow-hidden border-[var(--border)] shadow-lg">
       <CardHeader className="border-b border-[var(--border)] bg-[var(--muted)]/40">
@@ -89,8 +94,8 @@ export function AnalysisPreviewShowcase() {
                 Matched Skills ({sampleAnalysis.matchedSkills.length})
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {sampleAnalysis.matchedSkills.map((skill) => (
-                  <Badge key={skill} variant="success">
+                {sampleAnalysis.matchedSkills.map((skill, idx) => (
+                  <Badge key={`${skill}-${idx}`} variant="success">
                     {skill}
                   </Badge>
                 ))}
@@ -103,8 +108,8 @@ export function AnalysisPreviewShowcase() {
                 Missing Skills ({sampleAnalysis.missingSkills.length})
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {sampleAnalysis.missingSkills.map((skill) => (
-                  <Badge key={skill} variant="warning">
+                {sampleAnalysis.missingSkills.map((skill, idx) => (
+                  <Badge key={`${skill}-${idx}`} variant="warning">
                     {skill}
                   </Badge>
                 ))}
@@ -183,11 +188,13 @@ const faqItems = [
 
 export function FaqAccordion() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
+  const baseId = useId();
 
   return (
     <div className="space-y-3">
       {faqItems.map((item, index) => {
         const isOpen = openIndex === index;
+        const panelId = `${baseId}-faq-${index}`;
         return (
           <div
             key={item.q}
@@ -197,7 +204,8 @@ export function FaqAccordion() {
               type="button"
               onClick={() => setOpenIndex(isOpen ? null : index)}
               aria-expanded={isOpen}
-              className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold sm:text-base"
+              aria-controls={panelId}
+              className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-2xl px-5 py-4 text-left text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:text-base"
             >
               <span>{item.q}</span>
               <ChevronDown
@@ -208,7 +216,10 @@ export function FaqAccordion() {
               />
             </button>
             {isOpen ? (
-              <div className="border-t border-[var(--border)] px-5 py-4 text-sm leading-relaxed text-[var(--muted-foreground)]">
+              <div
+                id={panelId}
+                className="border-t border-[var(--border)] px-5 py-4 text-sm leading-relaxed text-[var(--muted-foreground)]"
+              >
                 {item.a}
               </div>
             ) : null}

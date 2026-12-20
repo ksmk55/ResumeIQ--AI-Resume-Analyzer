@@ -15,28 +15,31 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { AnalysisSummary, ApiResponse, ResumeRecord } from "@/types";
+import type { AnalysisSummary, ApiResponse, ResumeOption } from "@/types";
 
 export function AtsAnalysisLauncher({
   resumes,
   defaultResumeId,
 }: {
-  resumes: ResumeRecord[];
+  resumes: ResumeOption[];
   defaultResumeId?: string;
 }) {
   const router = useRouter();
   const { toast } = useToast();
-  const [selectedResumeId, setSelectedResumeId] = useState<string>(
-    defaultResumeId && resumes.some((r) => r.id === defaultResumeId)
-      ? defaultResumeId
-      : (resumes[0]?.id ?? "")
-  );
+  const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [targetRole, setTargetRole] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const effectiveResumeId =
+    selectedResumeId && resumes.some((r) => r.id === selectedResumeId)
+      ? selectedResumeId
+      : defaultResumeId && resumes.some((r) => r.id === defaultResumeId)
+        ? defaultResumeId
+        : (resumes[0]?.id ?? "");
+
   const handleRunAudit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedResumeId) {
+    if (!effectiveResumeId) {
       toast({
         variant: "error",
         title: "No resume selected",
@@ -51,7 +54,7 @@ export function AtsAnalysisLauncher({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          resumeId: selectedResumeId,
+          resumeId: effectiveResumeId,
           ...(targetRole.trim() ? { targetRole: targetRole.trim() } : {}),
         }),
       });
@@ -123,7 +126,7 @@ export function AtsAnalysisLauncher({
             <Label htmlFor="ats-resume-select">Select Resume</Label>
             <select
               id="ats-resume-select"
-              value={selectedResumeId}
+              value={effectiveResumeId}
               onChange={(e) => setSelectedResumeId(e.target.value)}
               className="flex h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >

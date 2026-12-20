@@ -17,6 +17,7 @@ export async function GET(request: NextRequest) {
           id: job._id,
           jobTitle: job.jobTitle,
           companyName: job.companyName,
+          description: job.description,
           requiredSkills: job.requiredSkills,
           preferredSkills: job.preferredSkills,
           createdAt: job.createdAt.toISOString(),

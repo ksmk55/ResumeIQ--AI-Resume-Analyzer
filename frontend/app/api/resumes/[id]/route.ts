@@ -30,6 +30,8 @@ export async function GET(
           fileName: resume.fileName,
           fileType: resume.fileType,
           fileSizeBytes: resume.fileSizeBytes,
+          pageCount: resume.pageCount ?? 1,
+          securityWarnings: resume.securityWarnings ?? [],
           parsedData: resume.parsedData,
           ...(includeExtractedText ? { extractedText: resume.extractedText } : {}),
           createdAt: resume.createdAt.toISOString(),
@@ -51,19 +53,23 @@ export async function DELETE(
     const { id } = await params;
     const resume = await getOwnedResume(id, authUser.id);
     const resumeObjectId = assertValidObjectId(id, "resume");
+    const ownerObjectId = assertValidObjectId(authUser.id, "user");
+
+    await Promise.all([
+      AnalysisModel.deleteMany({
+        userId: ownerObjectId,
+        resumeId: resumeObjectId,
+      }),
+      ResumeModel.findOneAndDelete({
+        _id: resumeObjectId,
+        userId: ownerObjectId,
+      }),
+    ]);
 
     await deleteStoredResumeFile({
       fileUrl: resume.fileUrl,
       storagePublicId: resume.storagePublicId,
-    });
-
-    await Promise.all([
-      AnalysisModel.deleteMany({
-        userId: authUser.id,
-        resumeId: resumeObjectId,
-      }),
-      ResumeModel.findByIdAndDelete(resumeObjectId),
-    ]);
+    }).catch(() => undefined);
 
     metric("resumes.deleted", 1, { outcome: "success" });
 

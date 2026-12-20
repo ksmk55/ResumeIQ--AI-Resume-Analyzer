@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import {
+  AlertTriangle,
   ArrowUpRight,
   Briefcase,
   FileText,
@@ -22,8 +23,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FormattedDate } from "@/components/ui/formatted-date";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import type { DashboardAnalyticsData } from "@/types";
 
 const LazyScoreTrendChart = dynamic(
@@ -40,15 +42,29 @@ const LazyScoreTrendChart = dynamic(
 export function DashboardOverview({
   analytics,
   userName,
+  dbError = false,
 }: {
   analytics: DashboardAnalyticsData;
   userName?: string;
+  dbError?: boolean;
 }) {
   const { data: session } = useSession();
   const displayName = session?.user?.name ?? userName ?? "there";
 
   return (
     <div className="space-y-6">
+      {dbError ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>
+            Unable to load workspace metrics from the database right now. Refresh in a moment.
+          </span>
+        </div>
+      ) : null}
+
       {/* Welcome Banner + Upload Shortcut */}
       <Card className="border-[var(--primary)]/25 bg-gradient-to-r from-[var(--primary)]/8 via-[var(--card)] to-[var(--card)]">
         <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
@@ -271,7 +287,8 @@ export function DashboardOverview({
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                      {analysis.resumeFileName} · {formatDateTime(analysis.createdAt)}
+                      {analysis.resumeFileName} ·{" "}
+                      <FormattedDate value={analysis.createdAt} />
                     </p>
                   </div>
 

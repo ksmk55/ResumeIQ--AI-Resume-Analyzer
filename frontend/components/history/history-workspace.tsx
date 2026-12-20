@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   Eye,
   History,
+  Loader2,
   Search,
   Trash2,
 } from "lucide-react";
@@ -23,9 +27,10 @@ import {
 } from "@/components/ui/card";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FormattedDate } from "@/components/ui/formatted-date";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { formatDateTime } from "@/lib/utils";
+import type { PaginationMeta, PaginatedResult } from "@/lib/db/pagination";
 import type { AnalysisSummary, ApiResponse } from "@/types";
 
 type DateFilter = "all" | "7d" | "30d" | "90d";
@@ -34,23 +39,117 @@ type SortOption = "date-desc" | "date-asc" | "score-desc" | "score-asc";
 
 export function HistoryWorkspace({
   initialAnalyses = [],
+  initialPagination,
+  dbError = false,
 }: {
   initialAnalyses?: AnalysisSummary[];
+  initialPagination?: PaginationMeta;
+  dbError?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
+  const serverMode = Boolean(initialPagination);
   const [nowMs] = useState(() => Date.now());
   const [analyses, setAnalyses] = useState<AnalysisSummary[]>(initialAnalyses);
+  const [pagination, setPagination] = useState<PaginationMeta | undefined>(
+    initialPagination
+  );
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [sortOption, setSortOption] = useState<SortOption>("date-desc");
+  const [loadingList, setLoadingList] = useState(false);
+  const [selectedMap, setSelectedMap] = useState<Record<string, AnalysisSummary>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<AnalysisSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const hasMountedRef = useRef(false);
+  const requestIdRef = useRef(0);
+
+  const fetchHistoryPage = useCallback(
+    async (
+      targetPage: number,
+      params: {
+        search: string;
+        type: TypeFilter;
+        date: DateFilter;
+        sort: SortOption;
+      }
+    ) => {
+      if (!serverMode) return;
+      const reqId = ++requestIdRef.current;
+      setLoadingList(true);
+      try {
+        const qs = new URLSearchParams({
+          page: String(targetPage),
+          limit: String(initialPagination?.limit ?? 20),
+          sort: params.sort,
+          compact: "true",
+        });
+        if (params.search.trim()) {
+          qs.set("search", params.search.trim());
+        }
+        if (params.type !== "all") {
+          qs.set("type", params.type);
+        }
+        if (params.date !== "all") {
+          const days = params.date === "7d" ? "7" : params.date === "30d" ? "30" : "90";
+          qs.set("days", days);
+        }
+
+        const response = await fetch(`/api/analyses?${qs.toString()}`);
+        const json = (await response.json()) as ApiResponse<
+          PaginatedResult<AnalysisSummary>
+        >;
+        if (!response.ok || !json.success || !json.data) {
+          throw new Error(json.error?.message ?? "Failed to load analyses.");
+        }
+        if (reqId !== requestIdRef.current) return;
+
+        setAnalyses(json.data.items);
+        setPagination(json.data.pagination);
+      } catch (err) {
+        if (reqId !== requestIdRef.current) return;
+        toast({
+          variant: "error",
+          title: "Could not refresh history",
+          description:
+            err instanceof Error ? err.message : "Failed to load filtered analyses.",
+        });
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setLoadingList(false);
+        }
+      }
+    },
+    [initialPagination, serverMode, toast]
+  );
+
+  useEffect(() => {
+    if (!serverMode) return;
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void fetchHistoryPage(1, {
+        search: query,
+        type: typeFilter,
+        date: dateFilter,
+        sort: sortOption,
+      });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [dateFilter, fetchHistoryPage, query, serverMode, sortOption, typeFilter]);
 
   const filteredAnalyses = useMemo(() => {
+    if (serverMode) {
+      return analyses;
+    }
+
     const cutoffDays =
       dateFilter === "7d"
         ? 7
@@ -94,22 +193,23 @@ export function HistoryWorkspace({
         const bTime = new Date(b.createdAt).getTime();
         return sortOption === "date-asc" ? aTime - bTime : bTime - aTime;
       });
-  }, [analyses, dateFilter, nowMs, query, sortOption, typeFilter]);
+  }, [analyses, dateFilter, nowMs, query, serverMode, sortOption, typeFilter]);
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = (item: AnalysisSummary) => {
     setSelectedIds((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id);
+      if (prev.includes(item.id)) {
+        return prev.filter((id) => id !== item.id);
       }
       if (prev.length >= 2) {
-        return [prev[1], id];
+        return [prev[1], item.id];
       }
-      return [...prev, id];
+      return [...prev, item.id];
     });
+    setSelectedMap((prev) => ({ ...prev, [item.id]: item }));
   };
 
   const comparedAnalyses = selectedIds
-    .map((id) => analyses.find((a) => a.id === id))
+    .map((id) => analyses.find((a) => a.id === id) ?? selectedMap[id])
     .filter((item): item is AnalysisSummary => Boolean(item));
 
   const handleDelete = async () => {
@@ -126,8 +226,38 @@ export function HistoryWorkspace({
         throw new Error(json.error?.message ?? "Failed to delete analysis.");
       }
 
-      setAnalyses((prev) => prev.filter((item) => item.id !== deleteTarget.id));
-      setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
+      const deletedId = deleteTarget.id;
+      const nextCountOnPage = analyses.filter((item) => item.id !== deletedId).length;
+      setAnalyses((prev) => prev.filter((item) => item.id !== deletedId));
+      setSelectedIds((prev) => prev.filter((id) => id !== deletedId));
+      setSelectedMap((prev) => {
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
+      if (pagination) {
+        const nextTotal = Math.max(0, pagination.total - 1);
+        const nextTotalPages = Math.max(1, Math.ceil(nextTotal / pagination.limit));
+        setPagination((prev) =>
+          prev
+            ? {
+                ...prev,
+                total: nextTotal,
+                totalPages: nextTotalPages,
+                hasNextPage: prev.page < nextTotalPages,
+                hasPrevPage: prev.page > 1,
+              }
+            : prev
+        );
+        if (nextCountOnPage === 0 && pagination.page > 1) {
+          void fetchHistoryPage(pagination.page - 1, {
+            search: query,
+            type: typeFilter,
+            date: dateFilter,
+            sort: sortOption,
+          });
+        }
+      }
       toast({
         variant: "info",
         title: "Analysis removed",
@@ -147,8 +277,22 @@ export function HistoryWorkspace({
     }
   };
 
+  const hasActiveFilters =
+    query.trim().length > 0 || typeFilter !== "all" || dateFilter !== "all";
+  const displayedTotal = pagination ? pagination.total : filteredAnalyses.length;
+
   return (
     <div className="space-y-6">
+      {dbError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Database connection error: analysis history may be unavailable.</span>
+        </div>
+      ) : null}
+
       {/* Controls */}
       <Card>
         <CardContent className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
@@ -220,17 +364,17 @@ export function HistoryWorkspace({
         <EmptyState
           icon={History}
           title={
-            analyses.length === 0
+            !hasActiveFilters
               ? "No saved analyses yet"
               : "No matching analyses"
           }
           description={
-            analyses.length === 0
+            !hasActiveFilters
               ? "Run an ATS heuristic audit or job description match to track and compare reports over time."
               : "Try clearing your search query, type, or date filter."
           }
           action={
-            analyses.length === 0 ? (
+            !hasActiveFilters ? (
               <Link href="/analysis" className={buttonVariants()}>
                 Run First Analysis
               </Link>
@@ -252,16 +396,26 @@ export function HistoryWorkspace({
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Saved Analyses ({filteredAnalyses.length})</CardTitle>
-            <CardDescription>
-              Select any two rows to compare score breakdowns and skill coverage side
-              by side.
-            </CardDescription>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Saved Analyses ({displayedTotal})</CardTitle>
+                <CardDescription>
+                  Select any two rows to compare score breakdowns and skill coverage side
+                  by side.
+                </CardDescription>
+              </div>
+              {loadingList ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Updating...
+                </span>
+              ) : null}
+            </div>
           </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+          <CardContent>
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="hidden border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)] md:table-header-group">
+                <tr>
                   <th className="py-3 pr-3">Compare</th>
                   <th className="py-3 pr-4">Analysis</th>
                   <th className="py-3 pr-4">Type</th>
@@ -270,30 +424,30 @@ export function HistoryWorkspace({
                   <th className="py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border)]">
+              <tbody className="block divide-y divide-[var(--border)] md:table-row-group">
                 {filteredAnalyses.map((item) => {
                   const checked = selectedIds.includes(item.id);
                   return (
                     <tr
                       key={item.id}
-                      className="transition-colors hover:bg-[var(--muted)]/35"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 transition-colors hover:bg-[var(--muted)]/35 md:table-row md:py-0"
                     >
-                      <td className="py-3.5 pr-3">
+                      <td className="py-1 md:py-3.5 md:pr-3">
                         <input
                           type="checkbox"
                           checked={checked}
-                          onChange={() => toggleSelect(item.id)}
+                          onChange={() => toggleSelect(item)}
                           aria-label={`Select ${item.title} for comparison`}
                           className="h-4 w-4 rounded border-[var(--border)] accent-[var(--primary)]"
                         />
                       </td>
-                      <td className="py-3.5 pr-4">
-                        <p className="font-semibold">{item.title}</p>
-                        <p className="text-xs text-[var(--muted-foreground)]">
+                      <td className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] py-1 md:basis-auto md:py-3.5 md:pr-4">
+                        <p className="truncate font-semibold">{item.title}</p>
+                        <p className="truncate text-xs text-[var(--muted-foreground)]">
                           {item.resumeFileName}
                         </p>
                       </td>
-                      <td className="py-3.5 pr-4">
+                      <td className="py-1 md:py-3.5 md:pr-4">
                         <Badge
                           variant={
                             item.analysisType === "job_match"
@@ -306,7 +460,7 @@ export function HistoryWorkspace({
                             : "ATS Audit"}
                         </Badge>
                       </td>
-                      <td className="py-3.5 pr-4">
+                      <td className="py-1 md:py-3.5 md:pr-4">
                         <Badge
                           variant={
                             item.overallScore >= 80
@@ -319,10 +473,10 @@ export function HistoryWorkspace({
                           {item.overallScore}/100
                         </Badge>
                       </td>
-                      <td className="py-3.5 pr-4 text-xs text-[var(--muted-foreground)]">
-                        {formatDateTime(item.createdAt)}
+                      <td className="py-1 text-xs text-[var(--muted-foreground)] md:py-3.5 md:pr-4">
+                        <FormattedDate value={item.createdAt} />
                       </td>
-                      <td className="py-3.5 text-right">
+                      <td className="ml-auto py-1 text-right md:ml-0 md:py-3.5">
                         <div className="inline-flex items-center gap-1.5">
                           <Link
                             href={`/analysis/${item.id}`}
@@ -350,6 +504,50 @@ export function HistoryWorkspace({
                 })}
               </tbody>
             </table>
+
+            {serverMode && pagination && pagination.totalPages > 1 ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-4 text-xs text-[var(--muted-foreground)]">
+                <span>
+                  Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!pagination.hasPrevPage || loadingList}
+                    onClick={() =>
+                      void fetchHistoryPage(pagination.page - 1, {
+                        search: query,
+                        type: typeFilter,
+                        date: dateFilter,
+                        sort: sortOption,
+                      })
+                    }
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!pagination.hasNextPage || loadingList}
+                    onClick={() =>
+                      void fetchHistoryPage(pagination.page + 1, {
+                        search: query,
+                        type: typeFilter,
+                        date: dateFilter,
+                        sort: sortOption,
+                      })
+                    }
+                  >
+                    Next
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       )}
@@ -367,7 +565,7 @@ export function HistoryWorkspace({
         }
         confirmLabel={deleting ? "Deleting..." : "Delete Analysis"}
         destructive
-        disabled={deleting}
+        busy={deleting}
       />
 
       {/* Side-by-Side Comparison Dialog */}
@@ -381,12 +579,24 @@ export function HistoryWorkspace({
         {comparedAnalyses.length === 2 ? (
           <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              {comparedAnalyses.map((item) => (
+              {comparedAnalyses.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4"
+                  className={
+                    idx === 0
+                      ? "rounded-xl border border-blue-500/40 bg-blue-500/5 p-4"
+                      : "rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4"
+                  }
                 >
-                  <p className="text-sm font-semibold">{item.title}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant={idx === 0 ? "default" : "success"}>
+                      {idx === 0 ? "Analysis A" : "Analysis B"}
+                    </Badge>
+                    <span className="text-xs text-[var(--muted-foreground)]">
+                      <FormattedDate value={item.createdAt} />
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm font-semibold">{item.title}</p>
                   <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
                     {item.resumeFileName} · Matched {item.matchedSkills.length} skills · Missing{" "}
                     {item.missingSkills.length}
@@ -399,9 +609,21 @@ export function HistoryWorkspace({
             </div>
 
             <div className="space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                Category Comparison
-              </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+                  Category Comparison
+                </h4>
+                <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
+                    Analysis A
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                    Analysis B
+                  </span>
+                </div>
+              </div>
               {comparedAnalyses[0].scoreBreakdown.map((leftCat) => {
                 const rightCat = comparedAnalyses[1].scoreBreakdown.find(
                   (c) => c.category === leftCat.category
@@ -414,7 +636,7 @@ export function HistoryWorkspace({
                     key={leftCat.category}
                     className="rounded-xl border border-[var(--border)] p-3"
                   >
-                    <div className="flex items-center justify-between text-xs font-medium">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-medium">
                       <span>{leftCat.label}</span>
                       <span>
                         {leftCat.score}/{leftCat.maxScore} ({leftPct}%) vs{" "}

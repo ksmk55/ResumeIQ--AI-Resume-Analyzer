@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AppError } from "@/lib/db/ownership";
+import { RateLimitError } from "@/lib/rate-limit";
 import type { ApiResponse } from "@/types";
 
 interface MongoServerLikeError {
@@ -29,6 +30,10 @@ function formatMongooseValidationErrors(
   return details;
 }
 
+function redactSecretsFromMessage(message: string): string {
+  return message.replace(/([a-zA-Z0-9+.-]+:\/\/)[^@\s]+@/g, "$1***@");
+}
+
 /**
  * Translate domain, validation, and Mongoose errors into safe, consistent JSON responses.
  * Internal stack traces and connection strings are never leaked to clients.
@@ -37,6 +42,11 @@ export function handleApiError(
   error: unknown
 ): NextResponse<ApiResponse<never>> {
   if (error instanceof AppError) {
+    const headers: Record<string, string> = {};
+    if (error instanceof RateLimitError) {
+      headers["Retry-After"] = String(error.retryAfterSeconds);
+    }
+
     return NextResponse.json(
       {
         success: false,
@@ -46,7 +56,7 @@ export function handleApiError(
           ...(error.details ? { details: error.details } : {}),
         },
       },
-      { status: error.statusCode }
+      { status: error.statusCode, headers }
     );
   }
 
@@ -113,7 +123,11 @@ export function handleApiError(
     );
   }
 
-  console.error("[ResumeIQ API Error]", error);
+  const safeSummary =
+    error instanceof Error
+      ? `${error.name}: ${redactSecretsFromMessage(error.message)}`
+      : "Unknown internal error";
+  console.error("[ResumeIQ API Error]", safeSummary);
 
   return NextResponse.json(
     {

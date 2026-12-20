@@ -31,7 +31,6 @@ const jobDescriptionSchema = new Schema<IJobDescription>(
       type: Schema.Types.ObjectId,
       ref: "User",
       required: [true, "User reference is required"],
-      index: true,
     },
     jobTitle: {
       type: String,

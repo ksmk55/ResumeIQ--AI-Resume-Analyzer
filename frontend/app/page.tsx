@@ -24,6 +24,7 @@ import { PublicNavbar } from "@/components/layout/public-navbar";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PREVIEW_ANALYSES } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
 
 const steps = [
@@ -125,7 +126,7 @@ const pricingTiers = [
     description: "Essential ATS diagnostics for active job seekers and students.",
     featured: false,
     cta: "Start Free",
-    href: "/register",
+    href: "/register?plan=starter",
     perks: [
       "Up to 3 resume uploads",
       "Transparent 8-category heuristic audit",
@@ -140,7 +141,7 @@ const pricingTiers = [
     description: "Unlimited matching, AI bullet rewrites, and side-by-side comparisons.",
     featured: true,
     cta: "Go Pro",
-    href: "/register",
+    href: "/register?plan=pro",
     perks: [
       "Unlimited PDF & DOCX resume versions",
       "Unlimited TF-IDF job matching",
@@ -154,10 +155,10 @@ const pricingTiers = [
     cadence: "/month",
     description: "Built for university career centers, bootcamps, and coaching cohorts.",
     featured: false,
-    cta: "Contact Sales",
-    href: "/register",
+    cta: "Contact Teams",
+    href: "/register?plan=teams",
     perks: [
-      "Up to 15 member seats",
+      "Up to 15 member seats (Preview)",
       "Shared job benchmark templates",
       "Cohort readiness analytics",
       "Priority support",
@@ -326,7 +327,7 @@ export default function LandingPage() {
               </p>
             </div>
 
-            <AnalysisPreviewShowcase />
+            <AnalysisPreviewShowcase analysis={PREVIEW_ANALYSES[0]} />
           </div>
         </section>
 
@@ -372,8 +373,8 @@ export default function LandingPage() {
                 Simple, Transparent Plans
               </h2>
               <p className="mt-3 text-sm text-[var(--muted-foreground)] sm:text-base">
-                Start free with transparent ATS diagnostics and upgrade when you need
-                unlimited role matching.
+                Start free with transparent ATS diagnostics — all core workspace
+                features are currently unlocked for preview and testing.
               </p>
             </div>
 

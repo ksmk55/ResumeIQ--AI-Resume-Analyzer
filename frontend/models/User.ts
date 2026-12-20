@@ -7,7 +7,9 @@ export interface IUser {
   passwordHash?: string | null;
   profileImage?: string | null;
   provider: "credentials" | "google";
+  providerAccountId?: string | null;
   themePreference: ThemePreference;
+  tokenVersion: number;
   resetTokenHash?: string | null;
   resetTokenExpiresAt?: Date | null;
   createdAt: Date;
@@ -23,6 +25,7 @@ function sanitizeUserDoc(
   delete ret.passwordHash;
   delete ret.resetTokenHash;
   delete ret.resetTokenExpiresAt;
+  delete ret.providerAccountId;
   delete ret.__v;
   return ret;
 }
@@ -60,11 +63,22 @@ const userSchema = new Schema<IUser>(
       default: "credentials",
       required: true,
     },
+    providerAccountId: {
+      type: String,
+      default: null,
+      select: false,
+      trim: true,
+    },
     themePreference: {
       type: String,
       enum: ["light", "dark", "system"],
       default: "system",
       required: true,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     resetTokenHash: {
       type: String,
@@ -83,6 +97,8 @@ const userSchema = new Schema<IUser>(
     toObject: { transform: sanitizeUserDoc },
   }
 );
+
+userSchema.index({ resetTokenHash: 1 }, { sparse: true });
 
 userSchema.pre("validate", function () {
   if (this.isNew && this.provider === "credentials" && !this.passwordHash) {

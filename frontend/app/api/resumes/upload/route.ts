@@ -2,11 +2,13 @@ import { metric } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
-import { BadRequestError } from "@/lib/db/ownership";
+import { AppError, BadRequestError } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import {
+  MAX_RESUME_SIZE_BYTES,
   resumeUploadSchema,
+  sanitizeResumeFileName,
   validateResumeBuffer,
 } from "@/lib/validations/resume";
 import { ResumeModel } from "@/models";
@@ -16,6 +18,8 @@ import {
   storeResumeFile,
   type StoredResumeFile,
 } from "@/services/storage";
+
+const MAX_MULTIPART_CONTENT_LENGTH = MAX_RESUME_SIZE_BYTES + 1024 * 1024;
 
 function isUploadedFile(entry: FormDataEntryValue | null): entry is File {
   return (
@@ -33,7 +37,22 @@ export async function POST(request: NextRequest) {
 
   try {
     const authUser = await requireApiAuth();
-    enforceRateLimit(request, "resumes:upload", 20, 60 * 60 * 1000);
+    enforceRateLimit(request, "resumes:upload", 20, 60 * 60 * 1000, authUser.id);
+
+    const contentLengthHeader = request.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (
+        Number.isFinite(contentLength) &&
+        contentLength > MAX_MULTIPART_CONTENT_LENGTH
+      ) {
+        throw new AppError(
+          "Upload payload exceeds the 5 MB file limit.",
+          413,
+          "PAYLOAD_TOO_LARGE"
+        );
+      }
+    }
 
     let formData: FormData;
     try {
@@ -47,11 +66,25 @@ export async function POST(request: NextRequest) {
       throw new BadRequestError("A PDF or DOCX resume file is required.");
     }
 
+    if (fileEntry.size === 0) {
+      throw new BadRequestError("The uploaded file is empty.");
+    }
+    if (fileEntry.size > MAX_RESUME_SIZE_BYTES) {
+      throw new AppError(
+        "File size exceeds the 5 MB limit.",
+        413,
+        "PAYLOAD_TOO_LARGE"
+      );
+    }
+
+    const safeFileName = sanitizeResumeFileName(fileEntry.name);
     const rawTitle = formData.get("title");
-    const fallbackTitle = fileEntry.name
-      .replace(/\.(pdf|docx)$/i, "")
-      .replace(/[_-]+/g, " ")
-      .trim();
+    const fallbackTitle =
+      safeFileName
+        .replace(/\.(pdf|docx)$/i, "")
+        .replace(/[_-]+/g, " ")
+        .trim()
+        .slice(0, 100) || "Untitled Resume";
 
     const parsedTitle = resumeUploadSchema.parse({
       title:
@@ -63,7 +96,7 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(await fileEntry.arrayBuffer());
     const validation = validateResumeBuffer(
       buffer,
-      fileEntry.name,
+      safeFileName,
       fileEntry.type
     );
 
@@ -74,6 +107,9 @@ export async function POST(request: NextRequest) {
     }
     detectedType = validation.fileType;
 
+    // Verify DB reachability before incurring parsing & storage I/O
+    await connectToDatabase();
+
     const mimeType =
       fileEntry.type ||
       (validation.fileType === "pdf"
@@ -82,28 +118,28 @@ export async function POST(request: NextRequest) {
 
     const parsedDoc = await parseResumeDocumentViaAiService({
       buffer,
-      fileName: fileEntry.name,
+      fileName: safeFileName,
       mimeType,
     });
 
     storedFile = await storeResumeFile({
       userId: authUser.id,
-      fileName: fileEntry.name,
+      fileName: safeFileName,
       buffer,
       mimeType,
     });
 
-    await connectToDatabase();
-
     const resumeDoc = await ResumeModel.create({
       userId: authUser.id,
       title: parsedTitle.title,
-      fileName: fileEntry.name,
+      fileName: safeFileName,
       fileType: validation.fileType,
       fileSizeBytes: buffer.byteLength,
+      pageCount: Math.max(1, parsedDoc.pageCount),
       fileUrl: storedFile.fileUrl,
       storagePublicId: storedFile.storagePublicId,
       extractedText: parsedDoc.extractedText,
+      securityWarnings: parsedDoc.securityWarnings,
       parsedData: parsedDoc.parsedData,
     });
 
@@ -122,9 +158,9 @@ export async function POST(request: NextRequest) {
             fileName: resumeDoc.fileName,
             fileType: resumeDoc.fileType,
             fileSizeBytes: resumeDoc.fileSizeBytes,
+            pageCount: resumeDoc.pageCount ?? parsedDoc.pageCount,
             parsedData: resumeDoc.parsedData,
             keywords: parsedDoc.keywords,
-            pageCount: parsedDoc.pageCount,
             wordCount: parsedDoc.wordCount,
             charCount: parsedDoc.charCount,
             securityWarnings: parsedDoc.securityWarnings,

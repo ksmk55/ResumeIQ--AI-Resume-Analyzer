@@ -192,6 +192,7 @@ class AtsAnalyzeResponse(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     weaknesses: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
+    security_warnings: list[str] = Field(default_factory=list)
     recommendations: list[RecommendationItem] = Field(default_factory=list)
 
 
@@ -242,6 +243,7 @@ class JobMatchResponse(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     weaknesses: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
+    security_warnings: list[str] = Field(default_factory=list)
     skill_gaps: list[SkillGapItem] = Field(default_factory=list)
     recommendations: list[RecommendationItem] = Field(default_factory=list)
 

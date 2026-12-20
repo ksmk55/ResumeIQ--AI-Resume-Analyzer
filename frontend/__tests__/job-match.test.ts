@@ -16,6 +16,10 @@ vi.mock("@/lib/auth", () => ({
 import * as authModule from "@/lib/auth";
 import { POST as matchJobPost } from "@/app/api/ai/match-job/route";
 import { GET as listJobsGet } from "@/app/api/jobs/route";
+import {
+  DELETE as deleteJobDelete,
+  GET as getJobById,
+} from "@/app/api/jobs/[id]/route";
 
 const SAMPLE_FASTAPI_JOB_MATCH_PAYLOAD = {
   overall_score: 79,
@@ -222,7 +226,7 @@ describe("Phase 8 Job Description Matching API & Persistence", () => {
       createdAt: new Date("2026-12-05T15:30:00.000Z"),
     } as never);
 
-    vi.spyOn(ResumeModel, "findByIdAndUpdate").mockResolvedValueOnce({} as never);
+    vi.spyOn(ResumeModel, "findOneAndUpdate").mockResolvedValueOnce({} as never);
 
     const createAnalysisSpy = vi.spyOn(AnalysisModel, "create").mockResolvedValueOnce({
       _id: analysisId,
@@ -301,6 +305,8 @@ describe("Phase 8 Job Description Matching API & Persistence", () => {
                 userId: ownerId,
                 jobTitle: "Full-Stack Engineer",
                 companyName: "Northstar Cloud",
+                description:
+                  "Build scalable cloud backend services and React web applications.",
                 requiredSkills: ["TypeScript"],
                 preferredSkills: ["Redis"],
                 createdAt: new Date("2026-12-05T15:30:00.000Z"),
@@ -320,5 +326,63 @@ describe("Phase 8 Job Description Matching API & Persistence", () => {
     expect(res.status).toBe(200);
     expect(json.data.items).toHaveLength(1);
     expect(json.data.items[0].companyName).toBe("Northstar Cloud");
+    expect(json.data.items[0].description).toContain("React");
+
+    // Verify GET & DELETE /api/jobs/[id]
+    const attackerId = new Types.ObjectId().toString();
+    vi.spyOn(JobDescriptionModel, "findById").mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: jobId,
+        userId: ownerId,
+        jobTitle: "Full-Stack Engineer",
+        companyName: "Northstar Cloud",
+        description: "Build scalable cloud backend services.",
+        requiredSkills: ["TypeScript"],
+        preferredSkills: ["Redis"],
+        createdAt: new Date("2026-12-05T15:30:00.000Z"),
+      }),
+    } as never);
+
+    vi.mocked(authModule.auth).mockResolvedValueOnce({
+      user: {
+        id: attackerId,
+        name: "Attacker",
+        email: "attacker@example.com",
+        provider: "credentials",
+        themePreference: "system",
+      },
+      expires: "2099-01-01T00:00:00.000Z",
+    } as never);
+    const forbiddenJobRes = await getJobById(
+      new NextRequest(`http://localhost:3000/api/jobs/${jobId}`),
+      { params: Promise.resolve({ id: jobId.toString() }) }
+    );
+    expect(forbiddenJobRes.status).toBe(403);
+
+    vi.mocked(authModule.auth).mockResolvedValue({
+      user: {
+        id: ownerId.toString(),
+        name: "Owner",
+        email: "owner@example.com",
+        provider: "credentials",
+        themePreference: "system",
+      },
+      expires: "2099-01-01T00:00:00.000Z",
+    } as never);
+    vi.spyOn(AnalysisModel, "updateMany").mockResolvedValueOnce({
+      acknowledged: true,
+    } as never);
+    const deleteJobSpy = vi
+      .spyOn(JobDescriptionModel, "findOneAndDelete")
+      .mockResolvedValueOnce({ _id: jobId } as never);
+
+    const delJobRes = await deleteJobDelete(
+      new NextRequest(`http://localhost:3000/api/jobs/${jobId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: jobId.toString() }) }
+    );
+    expect(delJobRes.status).toBe(200);
+    expect(deleteJobSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,6 +6,7 @@ declare module "next-auth" {
     id?: string;
     provider?: "credentials" | "google";
     themePreference?: ThemePreference;
+    tokenVersion?: number;
   }
 
   interface Session {
@@ -13,6 +14,7 @@ declare module "next-auth" {
       id: string;
       provider: "credentials" | "google";
       themePreference: ThemePreference;
+      tokenVersion?: number;
     } & DefaultSession["user"];
   }
 }
@@ -22,5 +24,6 @@ declare module "next-auth/jwt" {
     id?: string;
     provider?: "credentials" | "google";
     themePreference?: ThemePreference;
+    tokenVersion?: number;
   }
 }

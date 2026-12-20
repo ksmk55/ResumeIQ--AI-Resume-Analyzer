@@ -21,18 +21,29 @@ export default async function DashboardPage() {
   const authUser = await requirePageAuth("/dashboard");
 
   let analytics = EMPTY_ANALYTICS;
+  let dbError = false;
   try {
     analytics = await getDashboardAnalytics(authUser.id);
   } catch {
     analytics = EMPTY_ANALYTICS;
+    dbError = true;
   }
 
   return (
     <AppShell
       title="Dashboard"
       description="Overview of your uploaded resumes, heuristic scores, and job matches"
+      user={{
+        name: authUser.name,
+        email: authUser.email,
+        provider: authUser.provider,
+      }}
     >
-      <DashboardOverview analytics={analytics} userName={authUser.name} />
+      <DashboardOverview
+        analytics={analytics}
+        userName={authUser.name}
+        dbError={dbError}
+      />
     </AppShell>
   );
 }

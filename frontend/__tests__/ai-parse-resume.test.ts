@@ -147,7 +147,7 @@ describe("Phase 6 NLP AI Client & /api/ai/parse-resume", () => {
     );
 
     const updateSpy = vi
-      .spyOn(ResumeModel, "findByIdAndUpdate")
+      .spyOn(ResumeModel, "findOneAndUpdate")
       .mockResolvedValueOnce({} as never);
 
     const okRes = await parseResumePost(

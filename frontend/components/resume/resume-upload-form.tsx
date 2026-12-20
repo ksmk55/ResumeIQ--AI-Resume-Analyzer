@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   AlertCircle,
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   FileText,
@@ -49,41 +50,10 @@ interface UploadedResumeSummary extends ResumeRecord {
   securityWarnings?: string[];
 }
 
-function uploadResumeWithProgress(
-  formData: FormData,
-  onProgress: (percent: number) => void
-): Promise<{ status: number; body: ApiResponse<{ resume: UploadedResumeSummary }> }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/resumes/upload");
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        const pct = Math.min(85, Math.round((event.loaded / event.total) * 85));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      onProgress(100);
-      try {
-        const parsed = JSON.parse(xhr.responseText) as ApiResponse<{
-          resume: UploadedResumeSummary;
-        }>;
-        resolve({ status: xhr.status, body: parsed });
-      } catch {
-        reject(new Error("Server returned an unexpected response."));
-      }
-    };
-
-    xhr.onerror = () => reject(new Error("Network error during upload."));
-    xhr.send(formData);
-  });
-}
-
 export function ResumeUploadForm() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeXhrRef = useRef<XMLHttpRequest | null>(null);
   const { toast } = useToast();
 
   const [isDragging, setIsDragging] = useState(false);
@@ -94,6 +64,62 @@ export function ResumeUploadForm() {
   const [isScoring, setIsScoring] = useState(false);
   const [uploadedResume, setUploadedResume] =
     useState<UploadedResumeSummary | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeXhrRef.current?.abort();
+      activeXhrRef.current = null;
+    };
+  }, []);
+
+  const uploadWithTracking = (
+    formData: FormData
+  ): Promise<{
+    status: number;
+    body: ApiResponse<{ resume: UploadedResumeSummary }>;
+  }> => {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      activeXhrRef.current = xhr;
+      xhr.open("POST", "/api/resumes/upload");
+      xhr.timeout = 60000;
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          const pct = Math.min(85, Math.round((event.loaded / event.total) * 85));
+          setUploadProgress(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        activeXhrRef.current = null;
+        setUploadProgress(100);
+        try {
+          const parsed = JSON.parse(xhr.responseText) as ApiResponse<{
+            resume: UploadedResumeSummary;
+          }>;
+          resolve({ status: xhr.status, body: parsed });
+        } catch {
+          reject(new Error("Server returned an unexpected response."));
+        }
+      };
+
+      xhr.onerror = () => {
+        activeXhrRef.current = null;
+        reject(new Error("Network error during upload."));
+      };
+      xhr.ontimeout = () => {
+        activeXhrRef.current = null;
+        reject(new Error("Upload timed out. Please try again."));
+      };
+      xhr.onabort = () => {
+        activeXhrRef.current = null;
+        reject(new Error("Upload canceled."));
+      };
+
+      xhr.send(formData);
+    });
+  };
 
   const handleRunAtsAudit = async () => {
     if (!uploadedResume) return;
@@ -142,6 +168,7 @@ export function ResumeUploadForm() {
   });
 
   const handleCandidateFile = (file: File | undefined) => {
+    if (isUploading) return;
     setUploadedResume(null);
     setUploadProgress(0);
     if (!file) return;
@@ -161,13 +188,18 @@ export function ResumeUploadForm() {
     setFileError(null);
     setSelected({ file, fileType: validation.fileType });
 
-    const baseTitle = file.name.replace(/\.(pdf|docx)$/i, "").replace(/[_-]+/g, " ");
+    const baseTitle = file.name
+      .replace(/\.(pdf|docx)$/i, "")
+      .replace(/[_-]+/g, " ")
+      .trim()
+      .slice(0, 100);
     setValue("title", baseTitle, { shouldValidate: true });
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsDragging(false);
+    if (isUploading) return;
     const file = event.dataTransfer.files?.[0];
     handleCandidateFile(file);
   };
@@ -187,10 +219,7 @@ export function ResumeUploadForm() {
       formData.append("file", selected.file);
       formData.append("title", values.title);
 
-      const { status, body } = await uploadResumeWithProgress(
-        formData,
-        setUploadProgress
-      );
+      const { status, body } = await uploadWithTracking(formData);
 
       if (status < 200 || status >= 300 || !body.success || !body.data?.resume) {
         const msg = body.error?.message ?? "Failed to upload and parse resume.";
@@ -210,6 +239,7 @@ export function ResumeUploadForm() {
         title: "Resume uploaded & extracted",
         description: `Processed "${body.data.resume.title}" (${body.data.resume.wordCount ?? 0} words extracted).`,
       });
+      router.refresh();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Upload failed unexpectedly.";
@@ -226,6 +256,7 @@ export function ResumeUploadForm() {
   };
 
   const resetSelection = () => {
+    if (isUploading) return;
     setSelected(null);
     setFileError(null);
     setUploadProgress(0);
@@ -249,35 +280,47 @@ export function ResumeUploadForm() {
         </CardHeader>
 
         <CardContent>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+          <form
+            onSubmit={(event) => {
+              void handleSubmit(onSubmit)(event);
+            }}
+            className="space-y-5"
+            noValidate
+          >
             {/* Drag and Drop Area */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
-                setIsDragging(true);
+                if (!isUploading) setIsDragging(true);
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (!isUploading) fileInputRef.current?.click();
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (!isUploading && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
                   fileInputRef.current?.click();
                 }
               }}
               role="button"
-              tabIndex={0}
+              tabIndex={isUploading ? -1 : 0}
+              aria-disabled={isUploading}
               aria-label="Drop resume file or click to browse"
               className={cn(
-                "flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors",
-                isDragging
-                  ? "border-[var(--primary)] bg-[var(--primary)]/8"
-                  : "border-[var(--border)] bg-[var(--muted)]/35 hover:border-[var(--primary)]/50"
+                "flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+                isUploading
+                  ? "cursor-not-allowed opacity-60 border-[var(--border)] bg-[var(--muted)]/20"
+                  : isDragging
+                    ? "cursor-pointer border-[var(--primary)] bg-[var(--primary)]/8"
+                    : "cursor-pointer border-[var(--border)] bg-[var(--muted)]/35 hover:border-[var(--primary)]/50"
               )}
             >
               <input
                 ref={fileInputRef}
                 type="file"
+                disabled={isUploading}
                 accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 className="sr-only"
                 onChange={(e) => handleCandidateFile(e.target.files?.[0])}
@@ -330,6 +373,7 @@ export function ResumeUploadForm() {
                   type="button"
                   variant="ghost"
                   size="icon"
+                  disabled={isUploading}
                   onClick={resetSelection}
                   aria-label="Remove selected file"
                 >
@@ -344,10 +388,17 @@ export function ResumeUploadForm() {
               <Input
                 id="resume-title"
                 placeholder="e.g., Full-Stack Software Engineer Resume 2026"
+                maxLength={100}
+                disabled={isUploading}
+                aria-invalid={Boolean(errors.title)}
+                aria-describedby={errors.title ? "resume-title-error" : undefined}
                 {...register("title")}
               />
               {errors.title ? (
-                <p className="text-xs text-red-600 dark:text-red-400">
+                <p
+                  id="resume-title-error"
+                  className="text-xs text-red-600 dark:text-red-400"
+                >
                   {errors.title.message}
                 </p>
               ) : null}
@@ -383,6 +434,17 @@ export function ResumeUploadForm() {
                     : ""}
                   .
                 </p>
+                {uploadedResume.securityWarnings &&
+                uploadedResume.securityWarnings.length > 0 ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Security check flagged suspicious instruction-like patterns (
+                      {uploadedResume.securityWarnings.join(", ")}). All document text is
+                      treated strictly as untrusted data.
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
@@ -405,7 +467,7 @@ export function ResumeUploadForm() {
                     View My Resumes
                   </Link>
                   <Link
-                    href="/jobs"
+                    href={`/jobs?resumeId=${uploadedResume.id}`}
                     className={buttonVariants({ variant: "outline", size: "sm" })}
                   >
                     Match Against a Job
@@ -424,7 +486,11 @@ export function ResumeUploadForm() {
                 Reset
               </Button>
               <Button type="submit" disabled={isUploading}>
-                <Upload className="h-4 w-4" />
+                {isUploading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
                 {isUploading ? "Processing..." : "Upload & Extract"}
               </Button>
             </div>
@@ -438,34 +504,11 @@ export function ResumeUploadForm() {
           <CardTitle className="text-base">Document Guidelines</CardTitle>
           <CardDescription>Tips for highest extraction accuracy</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3 text-sm text-[var(--muted-foreground)]">
-          <div className="rounded-xl border border-[var(--border)] p-3.5">
-            <p className="font-semibold text-[var(--foreground)]">
-              Text-selectable PDF or DOCX
-            </p>
-            <p className="mt-1 text-xs leading-relaxed">
-              Export directly from Google Docs, Word, or LaTeX rather than
-              uploading scanned image PDFs.
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border)] p-3.5">
-            <p className="font-semibold text-[var(--foreground)]">
-              Standard section headings
-            </p>
-            <p className="mt-1 text-xs leading-relaxed">
-              Use clear labels like Summary, Skills, Experience, Projects,
-              Education, and Certifications.
-            </p>
-          </div>
-          <div className="rounded-xl border border-[var(--border)] p-3.5">
-            <p className="font-semibold text-[var(--foreground)]">
-              Untrusted input isolation
-            </p>
-            <p className="mt-1 text-xs leading-relaxed">
-              Resume text is parsed as untrusted data and checked strictly against
-              Pydantic & Zod schemas.
-            </p>
-          </div>
+        <CardContent className="space-y-3 text-xs leading-relaxed text-[var(--muted-foreground)]">
+          <p>• Export clean, text-selectable PDF or DOCX resumes (avoid image-only scans).</p>
+          <p>• Use clear section headings (Summary, Technical Skills, Experience, Projects, Education).</p>
+          <p>• Keep resume length concise (1–2 pages) with quantified impact metrics where verified.</p>
+          <p>• Uploaded files are encrypted/stored privately and scoped strictly to your account.</p>
         </CardContent>
       </Card>
     </div>

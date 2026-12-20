@@ -103,27 +103,27 @@ describe("Phase 10 Dashboard Analytics & History Filtering APIs", () => {
       },
     ];
 
-    vi.spyOn(AnalysisModel, "find").mockImplementation(
-      () =>
-        ({
-          sort: vi.fn().mockImplementation((sortObj: Record<string, number>) => {
-            if (sortObj?.createdAt === 1) {
-              return {
-                select: vi.fn().mockReturnValue({
-                  lean: vi.fn().mockResolvedValue(chronologicalScores),
-                }),
-              };
-            }
-            return {
-              skip: vi.fn().mockReturnValue({
-                limit: vi.fn().mockReturnValue({
-                  lean: vi.fn().mockResolvedValue(recentDocs),
-                }),
-              }),
-            };
+    vi.spyOn(AnalysisModel, "aggregate").mockResolvedValueOnce([
+      {
+        overall: [{ totalAnalyses: 3, avgAll: 78.67 }],
+        atsStats: [{ count: 2, avgScore: 75, firstScore: 68, lastScore: 82 }],
+        matchStats: [{ count: 1, highestScore: 86 }],
+        recentHistory: chronologicalScores,
+      },
+    ] as never);
+
+    vi.spyOn(AnalysisModel, "find").mockReturnValueOnce({
+      sort: vi.fn().mockReturnValue({
+        skip: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              lean: vi.fn().mockResolvedValue(recentDocs),
+            }),
+            lean: vi.fn().mockResolvedValue(recentDocs),
           }),
-        }) as never
-    );
+        }),
+      }),
+    } as never);
 
     vi.spyOn(AnalysisModel, "countDocuments").mockResolvedValueOnce(3);
     vi.spyOn(ResumeModel, "find").mockReturnValueOnce({
@@ -214,5 +214,20 @@ describe("Phase 10 Dashboard Analytics & History Filtering APIs", () => {
     >;
     expect(queryArg.analysisType).toBe("ats");
     expect(queryArg.createdAt).toBeDefined();
+
+    vi.mocked(authModule.auth).mockResolvedValueOnce({
+      user: {
+        id: userId.toString(),
+        name: "Owner",
+        email: "owner@example.com",
+        provider: "credentials",
+        themePreference: "system",
+      },
+      expires: "2099-01-01T00:00:00.000Z",
+    } as never);
+    const invalidDaysRes = await listAnalysesGet(
+      new NextRequest("http://localhost:3000/api/analyses?days=7abc")
+    );
+    expect(invalidDaysRes.status).toBe(400);
   });
 });

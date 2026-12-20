@@ -18,6 +18,14 @@ export function isProtectedPath(pathname: string): boolean {
 
 declare global {
   var __resumeiqDevAuthWarned: boolean | undefined;
+  var __resumeiqDevAuthSecret: string | undefined;
+}
+
+function generateEphemeralDevSecret(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `${globalThis.crypto.randomUUID()}-${globalThis.crypto.randomUUID()}`;
+  }
+  return `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function resolveAuthSecret(): string | undefined {
@@ -28,16 +36,32 @@ function resolveAuthSecret(): string | undefined {
   }
 
   if (process.env.NODE_ENV !== "production") {
+    if (!globalThis.__resumeiqDevAuthSecret) {
+      globalThis.__resumeiqDevAuthSecret = generateEphemeralDevSecret();
+    }
     if (!globalThis.__resumeiqDevAuthWarned) {
       globalThis.__resumeiqDevAuthWarned = true;
       console.warn(
         "[ResumeIQ Auth] AUTH_SECRET is not set. Using a local development-only fallback secret. Set AUTH_SECRET in frontend/.env.local before production deployment."
       );
     }
-    return "resumeiq-dev-only-secret-set-AUTH_SECRET-in-env-local";
+    return globalThis.__resumeiqDevAuthSecret;
   }
 
   return undefined;
+}
+
+/**
+ * Resolve trustHost safely: only trust forwarded Host headers when an explicit AUTH_URL
+ * isn't missing in production, or in local development/test.
+ */
+function shouldTrustHost(): boolean {
+  if (process.env.NODE_ENV !== "production") {
+    return true;
+  }
+  return Boolean(
+    process.env.AUTH_URL?.trim() || process.env.NEXTAUTH_URL?.trim()
+  );
 }
 
 /**
@@ -54,7 +78,7 @@ export const authConfig: NextAuthConfig = {
     strategy: "jwt",
     maxAge: 30 * 24 * 60 * 60,
   },
-  trustHost: true,
+  trustHost: shouldTrustHost(),
   providers: [],
   callbacks: {
     authorized({ auth, request }) {
@@ -69,6 +93,8 @@ export const authConfig: NextAuthConfig = {
         token.id = user.id ?? token.sub ?? "";
         token.provider = user.provider ?? "credentials";
         token.themePreference = user.themePreference ?? "system";
+        token.tokenVersion =
+          typeof user.tokenVersion === "number" ? user.tokenVersion : 0;
         token.name = user.name;
         token.email = user.email;
         token.picture = user.image;
@@ -78,12 +104,16 @@ export const authConfig: NextAuthConfig = {
         const updatePayload = session as {
           name?: string;
           themePreference?: ThemePreference;
+          tokenVersion?: number;
         };
         if (typeof updatePayload.name === "string" && updatePayload.name.trim()) {
           token.name = updatePayload.name.trim();
         }
         if (updatePayload.themePreference) {
           token.themePreference = updatePayload.themePreference;
+        }
+        if (typeof updatePayload.tokenVersion === "number") {
+          token.tokenVersion = updatePayload.tokenVersion;
         }
       }
 
@@ -96,6 +126,9 @@ export const authConfig: NextAuthConfig = {
           (token.provider as "credentials" | "google") ?? "credentials";
         session.user.themePreference =
           (token.themePreference as ThemePreference) ?? "system";
+        if (typeof token.tokenVersion === "number") {
+          session.user.tokenVersion = token.tokenVersion;
+        }
         if (typeof token.name === "string") {
           session.user.name = token.name;
         }

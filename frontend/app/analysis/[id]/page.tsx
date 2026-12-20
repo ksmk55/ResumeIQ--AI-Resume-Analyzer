@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FileSearch } from "lucide-react";
+import { AlertTriangle, FileSearch } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { AnalysisReportView } from "@/components/analysis/analysis-report-view";
 import { Badge } from "@/components/ui/badge";
@@ -23,11 +23,13 @@ export default async function AnalysisDetailPage({
 
   let analysis: AnalysisSummary | undefined;
   let isSamplePreview = false;
+  let dbError = false;
 
   if (isValidObjectId(id)) {
     try {
       analysis = await getOwnedAnalysisSummary(id, authUser.id);
     } catch {
+      dbError = true;
       analysis = undefined;
     }
   } else {
@@ -42,8 +44,13 @@ export default async function AnalysisDetailPage({
     <AppShell
       title={analysis ? analysis.title : "Analysis Not Found"}
       description="Detailed heuristic compatibility report and extracted resume profile"
+      user={{
+        name: authUser.name,
+        email: authUser.email,
+        provider: authUser.provider,
+      }}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/analysis"
             className={buttonVariants({ variant: "outline", size: "sm" })}
@@ -59,6 +66,17 @@ export default async function AnalysisDetailPage({
         </div>
       }
     >
+      {dbError ? (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Unable to load this analysis report because the database is temporarily unavailable.
+          </span>
+        </div>
+      ) : null}
       {analysis ? (
         <div className="space-y-4">
           {isSamplePreview ? (

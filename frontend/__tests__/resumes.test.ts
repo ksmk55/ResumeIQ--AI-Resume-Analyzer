@@ -263,7 +263,7 @@ describe("Phase 5 Resume Upload, Magic-Byte Validation & Ownership APIs", () => 
       acknowledged: true,
       deletedCount: 0,
     } as never);
-    vi.spyOn(ResumeModel, "findByIdAndDelete").mockResolvedValueOnce({} as never);
+    vi.spyOn(ResumeModel, "findOneAndDelete").mockResolvedValueOnce({} as never);
 
     const delRes = await deleteResume(
       new NextRequest(`http://localhost:3000/api/resumes/${resumeId}`, {

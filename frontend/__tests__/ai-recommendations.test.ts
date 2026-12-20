@@ -248,7 +248,7 @@ describe("Phase 9 LLM Recommendations AI Client & /api/ai/recommendations", () =
       strengths: ["Strong container background", "Strong Docker workflows"],
     };
     const updateSpy = vi
-      .spyOn(AnalysisModel, "findByIdAndUpdate")
+      .spyOn(AnalysisModel, "findOneAndUpdate")
       .mockReturnValue({
         lean: vi.fn().mockResolvedValue(updatedDoc),
       } as never);

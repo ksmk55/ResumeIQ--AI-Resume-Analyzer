@@ -191,7 +191,7 @@ describe("Phase 11 End-to-End Authenticated SaaS Flow", () => {
       };
       return chain as never;
     });
-    vi.spyOn(ResumeModel, "findByIdAndUpdate").mockResolvedValue(resumeRecord as never);
+    vi.spyOn(ResumeModel, "findOneAndUpdate").mockResolvedValue(resumeRecord as never);
 
     // 4. Heuristic ATS audit
     vi.spyOn(aiClient, "analyzeResumeAtsViaAiService").mockResolvedValueOnce({
@@ -330,8 +330,9 @@ describe("Phase 11 End-to-End Authenticated SaaS Flow", () => {
       strengths: ["Verified 35% API latency improvement"],
       securityWarnings: [],
     });
-    vi.spyOn(AnalysisModel, "findByIdAndUpdate").mockImplementationOnce(
-      (id: unknown, update: unknown) => {
+    vi.spyOn(AnalysisModel, "findOneAndUpdate").mockImplementationOnce(
+      (filter: unknown, update: unknown) => {
+        const id = (filter as { _id: Types.ObjectId })._id;
         const current = storedAnalyses.get(String(id))!;
         const setFields = (update as { $set: Record<string, unknown> }).$set;
         const next = { ...current, ...setFields };
@@ -356,27 +357,31 @@ describe("Phase 11 End-to-End Authenticated SaaS Flow", () => {
     const allStored = Array.from(storedAnalyses.values());
     vi.spyOn(ResumeModel, "countDocuments").mockResolvedValueOnce(1);
     vi.spyOn(AnalysisModel, "countDocuments").mockResolvedValueOnce(allStored.length);
-    vi.spyOn(AnalysisModel, "find").mockImplementation(
-      () =>
-        ({
-          sort: vi.fn().mockImplementation((sortObj: Record<string, number>) => {
-            if (sortObj?.createdAt === 1) {
-              return {
-                select: vi.fn().mockReturnValue({
-                  lean: vi.fn().mockResolvedValue(allStored),
-                }),
-              };
-            }
-            return {
-              skip: vi.fn().mockReturnValue({
-                limit: vi.fn().mockReturnValue({
-                  lean: vi.fn().mockResolvedValue([...allStored].reverse()),
-                }),
-              }),
-            };
+    vi.spyOn(AnalysisModel, "aggregate").mockResolvedValueOnce([
+      {
+        overall: [{ totalAnalyses: 2, avgAll: 83 }],
+        atsStats: [{ count: 1, avgScore: 81, firstScore: 81, lastScore: 81 }],
+        matchStats: [{ count: 1, highestScore: 85 }],
+        recentHistory: allStored.map((item) => ({
+          title: item.title,
+          analysisType: item.analysisType,
+          overallScore: item.overallScore,
+          createdAt: item.createdAt,
+        })),
+      },
+    ] as never);
+    vi.spyOn(AnalysisModel, "find").mockReturnValueOnce({
+      sort: vi.fn().mockReturnValue({
+        skip: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              lean: vi.fn().mockResolvedValue([...allStored].reverse()),
+            }),
+            lean: vi.fn().mockResolvedValue([...allStored].reverse()),
           }),
-        }) as never
-    );
+        }),
+      }),
+    } as never);
     vi.spyOn(ResumeModel, "find").mockReturnValueOnce({
       select: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue([resumeRecord]) }),
     } as never);
@@ -394,8 +399,9 @@ describe("Phase 11 End-to-End Authenticated SaaS Flow", () => {
     expect(dashJson.data.highestMatchScore).toBe(85);
 
     // 8. Delete one analysis
-    vi.spyOn(AnalysisModel, "findByIdAndDelete").mockImplementationOnce(
-      ((id: unknown) => {
+    vi.spyOn(AnalysisModel, "findOneAndDelete").mockImplementationOnce(
+      ((filter: unknown) => {
+        const id = (filter as { _id: Types.ObjectId })._id;
         const deleted = storedAnalyses.get(String(id));
         storedAnalyses.delete(String(id));
         return Promise.resolve(deleted) as never;

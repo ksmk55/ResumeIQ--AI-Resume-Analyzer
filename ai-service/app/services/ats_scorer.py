@@ -79,6 +79,15 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
+def _contains_token(text: str, term: str) -> bool:
+    escaped = re.escape(term.strip())
+    if not escaped:
+        return False
+    return bool(
+        re.search(rf"(?<![A-Za-z0-9_+#]){escaped}(?![A-Za-z0-9_+#])", text, re.IGNORECASE)
+    )
+
+
 def _collect_bullets(parsed: ParsedResumeData) -> list[str]:
     bullets: list[str] = []
     for exp in parsed.experience:
@@ -210,26 +219,26 @@ def _score_keywords(
     else:
         base = 1
 
-    # Context bonus: verify skills are backed inside summary/experience/project narratives
     narrative_text = " ".join(
         [parsed.summary or ""]
         + [h for exp in parsed.experience for h in exp.highlights]
         + [p.description for p in parsed.projects]
-    ).lower()
+    )
 
     backed_skills = sum(
-        1 for skill in parsed.technical_skills if skill.lower() in narrative_text
+        1 for skill in parsed.technical_skills if _contains_token(narrative_text, skill)
     )
     context_bonus = 2 if backed_skills >= 4 else (1 if backed_skills >= 2 else 0)
 
-    role_bonus = 2
+    role_bonus = 1 if kw_count >= 5 else 0
     role_note = "Evaluated keyword density and stack contextualization."
     if target_role and target_role.strip():
         role_tokens = [
-            tok for tok in re.findall(r"[a-z0-9+#.-]{2,}", target_role.lower())
+            tok
+            for tok in re.findall(r"[a-z0-9+#.-]{2,}", target_role.lower())
             if tok not in {"and", "the", "for", "with", "senior", "junior"}
         ]
-        matched_role_tokens = [tok for tok in role_tokens if tok in text.lower()]
+        matched_role_tokens = [tok for tok in role_tokens if _contains_token(text, tok)]
         if role_tokens:
             ratio = len(matched_role_tokens) / len(role_tokens)
             role_bonus = 2 if ratio >= 0.6 else (1 if ratio > 0 else 0)
@@ -333,9 +342,9 @@ def _score_education(parsed: ParsedResumeData, text: str) -> ScoreBreakdownItem:
     if parsed.education:
         top = parsed.education[0]
         points = 4
-        if top.degree:
+        if top.degree and top.degree != "Degree":
             points += 2
-        if top.institution and top.institution != "Institution Not Specified":
+        if top.institution and top.institution not in {"Institution", "Institution Not Specified"}:
             points += 2
         if top.field_of_study or top.start_date or top.end_date:
             points += 2
@@ -576,5 +585,6 @@ def calculate_ats_score(
         strengths=strengths,
         weaknesses=weaknesses,
         missing_information=missing_info,
+        security_warnings=resolved_warnings,
         recommendations=recommendations,
     )

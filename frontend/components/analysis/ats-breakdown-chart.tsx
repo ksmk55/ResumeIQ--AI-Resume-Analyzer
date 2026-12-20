@@ -11,31 +11,44 @@ import {
 } from "recharts";
 import type { ScoreBreakdownItem } from "@/types";
 
+const SHORT_LABELS: Record<ScoreBreakdownItem["category"], string> = {
+  structure: "Structure",
+  completeness: "Complete",
+  keywords: "Keywords",
+  skills: "Skills",
+  experience: "Experience",
+  education: "Education",
+  formatting: "Formatting",
+  readability: "Clarity",
+};
+
 export function AtsBreakdownChart({ items }: { items: ScoreBreakdownItem[] }) {
   const chartData = items.map((item) => ({
-    name: item.label.replace(" & Conciseness", "").replace("Resume ", ""),
+    name: SHORT_LABELS[item.category] ?? item.label,
+    fullLabel: item.label,
     percentage: Math.round((item.score / item.maxScore) * 100),
     raw: `${item.score}/${item.maxScore}`,
   }));
 
   return (
-    <div className="h-[260px] w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={chartData} margin={{ top: 10, right: 12, left: -18, bottom: 16 }}>
+    <div className="h-[260px] w-full min-w-0">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <BarChart data={chartData} margin={{ top: 10, right: 12, left: -12, bottom: 12 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis
             dataKey="name"
-            tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
             axisLine={{ stroke: "var(--border)" }}
             tickLine={false}
             interval={0}
-            angle={-15}
+            angle={-25}
             textAnchor="end"
-            height={48}
+            height={52}
           />
           <YAxis
+            width={36}
             domain={[0, 100]}
-            tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+            tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
             axisLine={{ stroke: "var(--border)" }}
             tickLine={false}
           />

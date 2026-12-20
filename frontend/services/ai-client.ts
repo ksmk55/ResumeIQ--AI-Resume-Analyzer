@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { AppError } from "@/lib/db/ownership";
-import { getServerEnv } from "@/lib/env";
+import { AppError, ConfigurationError } from "@/lib/db/ownership";
+import { getServerEnv, isPlaceholderSecret } from "@/lib/env";
 import type {
   ImprovementRecommendation,
   ParsedResumeData,
@@ -120,6 +120,7 @@ const atsAnalyzeResponseSchema = z.object({
   strengths: z.array(z.string()).default([]),
   weaknesses: z.array(z.string()).default([]),
   missing_information: z.array(z.string()).default([]),
+  security_warnings: z.array(z.string()).default([]),
   recommendations: z.array(atsRecommendationItemSchema).default([]),
 });
 
@@ -133,6 +134,7 @@ export interface AtsAnalysisAiResult {
   strengths: string[];
   weaknesses: string[];
   missingInformation: string[];
+  securityWarnings?: string[];
   recommendations: ImprovementRecommendation[];
 }
 
@@ -165,6 +167,7 @@ const jobMatchResponseSchema = z.object({
   strengths: z.array(z.string()).default([]),
   weaknesses: z.array(z.string()).default([]),
   missing_information: z.array(z.string()).default([]),
+  security_warnings: z.array(z.string()).default([]),
   skill_gaps: z.array(skillGapSchema).default([]),
   recommendations: z.array(atsRecommendationItemSchema).default([]),
 });
@@ -289,17 +292,82 @@ export function mapSnakeParsedResume(
   };
 }
 
+export function toSnakeParsedResume(data: ParsedResumeData) {
+  return {
+    full_name: data.fullName,
+    email: data.email,
+    phone: data.phone,
+    location: data.location,
+    linkedin_url: data.linkedinUrl,
+    github_url: data.githubUrl,
+    summary: data.summary,
+    technical_skills: data.technicalSkills,
+    soft_skills: data.softSkills,
+    education: data.education.map((edu) => ({
+      institution: edu.institution,
+      degree: edu.degree,
+      field_of_study: edu.fieldOfStudy ?? null,
+      start_date: edu.startDate ?? null,
+      end_date: edu.endDate ?? null,
+    })),
+    experience: data.experience.map((exp) => ({
+      company: exp.company,
+      title: exp.title,
+      start_date: exp.startDate ?? null,
+      end_date: exp.endDate ?? null,
+      highlights: exp.highlights,
+    })),
+    projects: data.projects.map((proj) => ({
+      name: proj.name,
+      description: proj.description,
+      technologies: proj.technologies,
+    })),
+    certifications: data.certifications,
+  };
+}
+
 function buildAiHeaders(extra?: Record<string, string>): Record<string, string> {
   const env = getServerEnv();
+  if (env.NODE_ENV === "production" && isPlaceholderSecret(env.AI_SERVICE_API_KEY)) {
+    throw new ConfigurationError(
+      "AI_SERVICE_API_KEY must be configured with a non-placeholder secret in production."
+    );
+  }
   return {
     ...(extra ?? {}),
     ...(env.AI_SERVICE_API_KEY ? { "X-API-Key": env.AI_SERVICE_API_KEY } : {}),
   };
 }
 
+function extractFastApiErrorDetail(rawDetail: unknown): string | null {
+  if (typeof rawDetail === "string" && rawDetail.trim()) {
+    return rawDetail.trim();
+  }
+  if (Array.isArray(rawDetail)) {
+    const messages = rawDetail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (typeof item === "object" && item !== null && "msg" in item) {
+          const typed = item as { loc?: unknown[]; msg?: string };
+          const field = Array.isArray(typed.loc)
+            ? String(typed.loc[typed.loc.length - 1] ?? "")
+            : "";
+          return field && typed.msg ? `${field}: ${typed.msg}` : typed.msg ?? "";
+        }
+        return "";
+      })
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.slice(0, 3).join("; ");
+    }
+  }
+  return null;
+}
+
 async function callAiService(
   path: string,
-  init: RequestInit
+  init: RequestInit,
+  timeoutMs = 25000
 ): Promise<Response> {
   const env = getServerEnv();
   const baseUrl = env.AI_SERVICE_URL.replace(/\/$/, "");
@@ -308,9 +376,18 @@ async function callAiService(
   try {
     response = await fetch(`${baseUrl}${path}`, {
       ...init,
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    ) {
+      throw new AiServiceError(
+        "AI NLP microservice timed out while processing the request.",
+        504
+      );
+    }
     throw new AiServiceError(
       "AI NLP microservice is unreachable. Ensure FastAPI is running.",
       503
@@ -320,8 +397,9 @@ async function callAiService(
   if (!response.ok) {
     let detail = "AI service request failed.";
     try {
-      const errorBody = (await response.json()) as { detail?: string };
-      if (errorBody.detail) detail = errorBody.detail;
+      const errorBody = (await response.json()) as { detail?: unknown };
+      const parsedDetail = extractFastApiErrorDetail(errorBody.detail);
+      if (parsedDetail) detail = parsedDetail;
     } catch {
       // preserve default error detail
     }
@@ -332,6 +410,25 @@ async function callAiService(
   }
 
   return response;
+}
+
+async function parseAiJsonResponse<TSchema extends z.ZodTypeAny>(
+  response: Response,
+  schema: TSchema,
+  invalidMessage: string
+): Promise<z.infer<TSchema>> {
+  let rawJson: unknown;
+  try {
+    rawJson = await response.json();
+  } catch {
+    throw new AiServiceError(invalidMessage, 502);
+  }
+
+  const validated = schema.safeParse(rawJson);
+  if (!validated.success) {
+    throw new AiServiceError(invalidMessage, 502);
+  }
+  return validated.data;
 }
 
 /**
@@ -355,23 +452,23 @@ export async function parseResumeDocumentViaAiService(options: {
     body: formData,
   });
 
-  const rawJson: unknown = await response.json();
-  const validated = documentParseResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError("AI service returned an invalid parse response.", 502);
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    documentParseResponseSchema,
+    "AI service returned an invalid parse response."
+  );
 
   return {
-    fileName: validated.data.file_name,
-    fileType: validated.data.file_type,
-    fileSizeBytes: validated.data.file_size_bytes,
-    pageCount: validated.data.page_count,
-    charCount: validated.data.char_count,
-    wordCount: validated.data.word_count,
-    extractedText: validated.data.extracted_text,
-    parsedData: mapSnakeParsedResume(validated.data.parsed_data),
-    keywords: validated.data.keywords,
-    securityWarnings: validated.data.security_warnings,
+    fileName: data.file_name,
+    fileType: data.file_type,
+    fileSizeBytes: data.file_size_bytes,
+    pageCount: data.page_count,
+    charCount: data.char_count,
+    wordCount: data.word_count,
+    extractedText: data.extracted_text,
+    parsedData: mapSnakeParsedResume(data.parsed_data),
+    keywords: data.keywords,
+    securityWarnings: data.security_warnings,
   };
 }
 
@@ -389,16 +486,16 @@ export async function parseResumeTextViaAiService(text: string): Promise<{
     body: JSON.stringify({ text }),
   });
 
-  const rawJson: unknown = await response.json();
-  const validated = parseTextResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError("AI service returned an invalid NLP parse response.", 502);
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    parseTextResponseSchema,
+    "AI service returned an invalid NLP parse response."
+  );
 
   return {
-    parsedData: mapSnakeParsedResume(validated.data.parsed_data),
-    keywords: validated.data.keywords,
-    securityWarnings: validated.data.security_warnings,
+    parsedData: mapSnakeParsedResume(data.parsed_data),
+    keywords: data.keywords,
+    securityWarnings: data.security_warnings,
   };
 }
 
@@ -419,19 +516,16 @@ export async function extractSkillsViaAiService(
     body: JSON.stringify({ text, top_k: topK }),
   });
 
-  const rawJson: unknown = await response.json();
-  const validated = extractSkillsResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError(
-      "AI service returned an invalid skill extraction payload.",
-      502
-    );
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    extractSkillsResponseSchema,
+    "AI service returned an invalid skill extraction payload."
+  );
 
   return {
-    technicalSkills: validated.data.technical_skills,
-    softSkills: validated.data.soft_skills,
-    keywords: validated.data.keywords,
+    technicalSkills: data.technical_skills,
+    softSkills: data.soft_skills,
+    keywords: data.keywords,
   };
 }
 
@@ -443,6 +537,7 @@ export async function analyzeResumeAtsViaAiService(options: {
   fileType?: "pdf" | "docx";
   pageCount?: number;
   targetRole?: string;
+  parsedData?: ParsedResumeData;
 }): Promise<AtsAnalysisAiResult> {
   const response = await callAiService("/analyze-ats", {
     method: "POST",
@@ -450,31 +545,32 @@ export async function analyzeResumeAtsViaAiService(options: {
     body: JSON.stringify({
       extracted_text: options.extractedText,
       file_type: options.fileType ?? "pdf",
-      page_count: options.pageCount ?? 1,
+      page_count: Math.max(1, options.pageCount ?? 1),
       ...(options.targetRole ? { target_role: options.targetRole } : {}),
+      ...(options.parsedData
+        ? { parsed_data: toSnakeParsedResume(options.parsedData) }
+        : {}),
     }),
   });
 
-  const rawJson: unknown = await response.json();
-  const validated = atsAnalyzeResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError(
-      "AI service returned an invalid ATS analysis payload.",
-      502
-    );
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    atsAnalyzeResponseSchema,
+    "AI service returned an invalid ATS analysis payload."
+  );
 
   return {
-    overallScore: validated.data.overall_score,
-    disclaimer: validated.data.disclaimer,
-    scoreBreakdown: mapBreakdownItems(validated.data.score_breakdown),
-    parsedData: mapSnakeParsedResume(validated.data.parsed_data),
-    matchedSkills: validated.data.matched_skills,
-    extractedKeywords: validated.data.extracted_keywords,
-    strengths: validated.data.strengths,
-    weaknesses: validated.data.weaknesses,
-    missingInformation: validated.data.missing_information,
-    recommendations: mapRecommendationItems(validated.data.recommendations),
+    overallScore: data.overall_score,
+    disclaimer: data.disclaimer,
+    scoreBreakdown: mapBreakdownItems(data.score_breakdown),
+    parsedData: mapSnakeParsedResume(data.parsed_data),
+    matchedSkills: data.matched_skills,
+    extractedKeywords: data.extracted_keywords,
+    strengths: data.strengths,
+    weaknesses: data.weaknesses,
+    missingInformation: data.missing_information,
+    securityWarnings: data.security_warnings,
+    recommendations: mapRecommendationItems(data.recommendations),
   };
 }
 
@@ -488,6 +584,7 @@ export async function matchResumeToJobViaAiService(options: {
   jobDescription: string;
   requiredSkills: string[];
   preferredSkills: string[];
+  parsedData?: ParsedResumeData;
 }): Promise<JobMatchAiResult> {
   const response = await callAiService("/match-job", {
     method: "POST",
@@ -499,36 +596,37 @@ export async function matchResumeToJobViaAiService(options: {
       job_description: options.jobDescription,
       required_skills: options.requiredSkills,
       preferred_skills: options.preferredSkills,
+      ...(options.parsedData
+        ? { parsed_data: toSnakeParsedResume(options.parsedData) }
+        : {}),
     }),
   });
 
-  const rawJson: unknown = await response.json();
-  const validated = jobMatchResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError(
-      "AI service returned an invalid job match payload.",
-      502
-    );
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    jobMatchResponseSchema,
+    "AI service returned an invalid job match payload."
+  );
 
   return {
-    overallScore: validated.data.overall_score,
-    cosineSimilarity: validated.data.cosine_similarity,
-    disclaimer: validated.data.disclaimer,
-    scoreBreakdown: mapBreakdownItems(validated.data.score_breakdown),
-    parsedData: mapSnakeParsedResume(validated.data.parsed_data),
-    matchedSkills: validated.data.matched_skills,
-    partiallyMatchedSkills: validated.data.partially_matched_skills,
-    missingSkills: validated.data.missing_skills,
-    extractedKeywords: validated.data.extracted_keywords,
-    missingKeywords: validated.data.missing_keywords,
-    experienceAlignment: validated.data.experience_alignment,
-    educationAlignment: validated.data.education_alignment,
-    strengths: validated.data.strengths,
-    weaknesses: validated.data.weaknesses,
-    missingInformation: validated.data.missing_information,
-    skillGaps: mapSkillGapItems(validated.data.skill_gaps),
-    recommendations: mapRecommendationItems(validated.data.recommendations),
+    overallScore: data.overall_score,
+    cosineSimilarity: data.cosine_similarity,
+    disclaimer: data.disclaimer,
+    scoreBreakdown: mapBreakdownItems(data.score_breakdown),
+    parsedData: mapSnakeParsedResume(data.parsed_data),
+    matchedSkills: data.matched_skills,
+    partiallyMatchedSkills: data.partially_matched_skills,
+    missingSkills: data.missing_skills,
+    extractedKeywords: data.extracted_keywords,
+    missingKeywords: data.missing_keywords,
+    experienceAlignment: data.experience_alignment,
+    educationAlignment: data.education_alignment,
+    strengths: data.strengths,
+    weaknesses: data.weaknesses,
+    missingInformation: data.missing_information,
+    securityWarnings: data.security_warnings,
+    skillGaps: mapSkillGapItems(data.skill_gaps),
+    recommendations: mapRecommendationItems(data.recommendations),
   };
 }
 
@@ -544,37 +642,42 @@ export async function generateAiRecommendationsViaAiService(options: {
   missingSkills?: string[];
   missingKeywords?: string[];
   weaknesses?: string[];
+  parsedData?: ParsedResumeData;
 }): Promise<AiRecommendationsResult> {
-  const response = await callAiService("/generate-recommendations", {
-    method: "POST",
-    headers: buildAiHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      extracted_text: options.extractedText,
-      analysis_type: options.analysisType,
-      ...(options.jobTitle ? { job_title: options.jobTitle } : {}),
-      ...(options.companyName ? { company_name: options.companyName } : {}),
-      ...(options.jobDescription ? { job_description: options.jobDescription } : {}),
-      missing_skills: options.missingSkills ?? [],
-      missing_keywords: options.missingKeywords ?? [],
-      weaknesses: options.weaknesses ?? [],
-    }),
-  });
+  const response = await callAiService(
+    "/generate-recommendations",
+    {
+      method: "POST",
+      headers: buildAiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        extracted_text: options.extractedText,
+        analysis_type: options.analysisType,
+        ...(options.jobTitle ? { job_title: options.jobTitle } : {}),
+        ...(options.companyName ? { company_name: options.companyName } : {}),
+        ...(options.jobDescription ? { job_description: options.jobDescription } : {}),
+        missing_skills: options.missingSkills ?? [],
+        missing_keywords: options.missingKeywords ?? [],
+        weaknesses: options.weaknesses ?? [],
+        ...(options.parsedData
+          ? { parsed_data: toSnakeParsedResume(options.parsedData) }
+          : {}),
+      }),
+    },
+    32000
+  );
 
-  const rawJson: unknown = await response.json();
-  const validated = recommendationsResponseSchema.safeParse(rawJson);
-  if (!validated.success) {
-    throw new AiServiceError(
-      "AI service returned an invalid recommendations payload.",
-      502
-    );
-  }
+  const data = await parseAiJsonResponse(
+    response,
+    recommendationsResponseSchema,
+    "AI service returned an invalid recommendations payload."
+  );
 
   return {
-    provider: validated.data.provider,
-    model: validated.data.model,
-    recommendations: mapRecommendationItems(validated.data.recommendations),
-    skillGaps: mapSkillGapItems(validated.data.skill_gaps),
-    strengths: validated.data.strengths,
-    securityWarnings: validated.data.security_warnings,
+    provider: data.provider,
+    model: data.model,
+    recommendations: mapRecommendationItems(data.recommendations),
+    skillGaps: mapSkillGapItems(data.skill_gaps),
+    strengths: data.strengths,
+    securityWarnings: data.security_warnings,
   };
 }

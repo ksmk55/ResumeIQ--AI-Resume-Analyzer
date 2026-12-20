@@ -5,6 +5,7 @@ import { getServerEnv } from "@/lib/env";
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
+  listenerAttached?: boolean;
 }
 
 declare global {
@@ -14,6 +15,7 @@ declare global {
 const cached: MongooseCache = globalThis.__resumeiqMongooseCache ?? {
   conn: null,
   promise: null,
+  listenerAttached: false,
 };
 
 if (!globalThis.__resumeiqMongooseCache) {
@@ -24,13 +26,33 @@ function isValidMongoUri(uri: string): boolean {
   return uri.startsWith("mongodb://") || uri.startsWith("mongodb+srv://");
 }
 
+function ensureDisconnectListener(): void {
+  if (
+    !cached.listenerAttached &&
+    typeof mongoose.connection?.on === "function"
+  ) {
+    cached.listenerAttached = true;
+    mongoose.connection.on("disconnected", () => {
+      cached.conn = null;
+      cached.promise = null;
+    });
+  }
+}
+
 /**
  * Connect lazily to MongoDB Atlas / MongoDB using a process-wide cached singleton.
- * Safe for Next.js build evaluation and concurrent Fluid Compute / serverless calls.
+ * Safe for Next.js build evaluation, disconnect recovery, and concurrent serverless calls.
  */
 export async function connectToDatabase(): Promise<typeof mongoose> {
-  if (cached.conn && mongoose.connection.readyState === 1) {
+  const readyState = mongoose.connection.readyState;
+  if (cached.conn && readyState === 1) {
     return cached.conn;
+  }
+
+  // Clear stale cache entries if a prior connection dropped or is disconnecting
+  if (cached.conn && (readyState === 0 || readyState === 3)) {
+    cached.conn = null;
+    cached.promise = null;
   }
 
   const { MONGODB_URI } = getServerEnv();
@@ -39,6 +61,8 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
       "MONGODB_URI is missing or does not use a valid mongodb:// or mongodb+srv:// scheme."
     );
   }
+
+  ensureDisconnectListener();
 
   if (!cached.promise) {
     cached.promise = mongoose
@@ -50,6 +74,7 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
       .then((instance) => instance)
       .catch((err: unknown) => {
         cached.promise = null;
+        cached.conn = null;
         throw err;
       });
   }

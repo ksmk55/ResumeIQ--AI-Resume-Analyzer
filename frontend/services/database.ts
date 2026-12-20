@@ -19,10 +19,15 @@ import {
   type IJobDescription,
   type IResume,
 } from "@/models";
+import {
+  deleteStoredResumeFile,
+  deleteUserUploadsDirectory,
+} from "@/services/storage";
 import type {
   AnalysisSummary,
   DashboardAnalyticsData,
   ParsedResumeData,
+  ResumeOption,
   ScoreHistoryPoint,
 } from "@/types";
 
@@ -42,11 +47,16 @@ function escapeRegExp(input: string): string {
  */
 export async function listUserResumes(
   userId: string,
-  pagination: PaginationParams
+  pagination: PaginationParams,
+  options: { search?: string } = {}
 ): Promise<PaginatedResult<IResume & { _id: string }>> {
   await connectToDatabase();
   const ownerObjectId = assertValidObjectId(userId, "user");
-  const filter = { userId: ownerObjectId };
+  const filter: Record<string, unknown> = { userId: ownerObjectId };
+  if (options.search && options.search.trim().length > 0) {
+    const safeRegex = { $regex: escapeRegExp(options.search.trim()), $options: "i" };
+    filter.$or = [{ title: safeRegex }, { fileName: safeRegex }];
+  }
 
   const [items, total] = await Promise.all([
     ResumeModel.find(filter)
@@ -61,6 +71,30 @@ export async function listUserResumes(
     items: items.map((doc) => ({ ...doc, _id: doc._id.toString() })),
     pagination: buildPaginationMeta(total, pagination.page, pagination.limit),
   };
+}
+
+/**
+ * Fetch lightweight resume selector options for ATS / Job Match dropdowns without heavy parsedData.
+ */
+export async function listUserResumeOptions(
+  userId: string,
+  limit = 100
+): Promise<ResumeOption[]> {
+  await connectToDatabase();
+  const ownerObjectId = assertValidObjectId(userId, "user");
+  const docs = await ResumeModel.find({ userId: ownerObjectId })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .select("title fileName fileType createdAt")
+    .lean();
+
+  return docs.map((doc) => ({
+    id: doc._id.toString(),
+    title: doc.title,
+    fileName: doc.fileName,
+    fileType: doc.fileType,
+    createdAt: doc.createdAt.toISOString(),
+  }));
 }
 
 /**
@@ -132,12 +166,38 @@ export async function getOwnedJob(
 }
 
 /**
+ * Delete a saved job description owned by the requester and detach references from analyses.
+ */
+export async function deleteOwnedJob(
+  jobId: string,
+  userId: string
+): Promise<{ deleted: true; id: string }> {
+  await getOwnedJob(jobId, userId);
+  const jobObjectId = assertValidObjectId(jobId, "job description");
+  const ownerObjectId = assertValidObjectId(userId, "user");
+
+  await Promise.all([
+    AnalysisModel.updateMany(
+      { userId: ownerObjectId, jobDescriptionId: jobObjectId },
+      { $set: { jobDescriptionId: null } }
+    ),
+    JobDescriptionModel.findOneAndDelete({
+      _id: jobObjectId,
+      userId: ownerObjectId,
+    }),
+  ]);
+
+  return { deleted: true, id: jobId };
+}
+
+/**
  * List analyses owned by the authenticated user with search, type filter, sorting, and pagination.
  */
 export async function listUserAnalyses(
   userId: string,
   pagination: PaginationParams,
-  filters: AnalysisQueryFilters = {}
+  filters: AnalysisQueryFilters = {},
+  options: { compact?: boolean } = {}
 ): Promise<PaginatedResult<IAnalysis & { _id: string }>> {
   await connectToDatabase();
   const ownerObjectId = assertValidObjectId(userId, "user");
@@ -166,12 +226,19 @@ export async function listUserAnalyses(
           ? { createdAt: 1 }
           : { createdAt: -1 };
 
+  const query = AnalysisModel.find(mongoFilter)
+    .sort(sortOrder)
+    .skip(pagination.skip)
+    .limit(pagination.limit);
+
+  if (options.compact) {
+    query.select(
+      "-recommendations -skillGaps -extractedKeywords -missingKeywords -weaknesses -missingInformation"
+    );
+  }
+
   const [items, total] = await Promise.all([
-    AnalysisModel.find(mongoFilter)
-      .sort(sortOrder)
-      .skip(pagination.skip)
-      .limit(pagination.limit)
-      .lean(),
+    query.lean(),
     AnalysisModel.countDocuments(mongoFilter),
   ]);
 
@@ -199,7 +266,7 @@ export async function getOwnedAnalysis(
   return { ...analysis, _id: analysis._id.toString() };
 }
 
-const EMPTY_PARSED_DATA: ParsedResumeData = {
+export const EMPTY_PARSED_DATA: ParsedResumeData = {
   fullName: null,
   email: null,
   phone: null,
@@ -220,7 +287,7 @@ const EMPTY_PARSED_DATA: ParsedResumeData = {
  */
 export function toAnalysisSummary(
   doc: IAnalysis & { _id: string | { toString(): string } },
-  resume?: Pick<IResume, "fileName" | "parsedData"> | null,
+  resume?: { fileName?: string; parsedData?: ParsedResumeData } | null,
   job?: Pick<IJobDescription, "jobTitle" | "companyName"> | null
 ): AnalysisSummary {
   const id = typeof doc._id === "string" ? doc._id : doc._id.toString();
@@ -237,6 +304,9 @@ export function toAnalysisSummary(
     ...(job?.companyName ? { companyName: job.companyName } : {}),
     analysisType: doc.analysisType,
     overallScore: doc.overallScore,
+    ...(typeof doc.cosineSimilarity === "number"
+      ? { cosineSimilarity: doc.cosineSimilarity }
+      : {}),
     disclaimer: doc.disclaimer ?? ATS_HEURISTIC_DISCLAIMER,
     scoreBreakdown: doc.scoreBreakdown ?? [],
     matchedSkills: doc.matchedSkills ?? [],
@@ -247,6 +317,9 @@ export function toAnalysisSummary(
     strengths: doc.strengths ?? [],
     weaknesses: doc.weaknesses ?? [],
     missingInformation: doc.missingInformation ?? [],
+    ...(doc.securityWarnings?.length
+      ? { securityWarnings: doc.securityWarnings }
+      : {}),
     recommendations: (doc.recommendations ?? []).map((rec, idx) => ({
       id: `rec_${idx + 1}`,
       section: rec.section,
@@ -292,11 +365,17 @@ export async function getOwnedAnalysisSummary(
  * Fetch the authenticated user's most recent hydrated analysis report, if one exists.
  */
 export async function getLatestUserAnalysisSummary(
-  userId: string
+  userId: string,
+  analysisType?: "ats" | "job_match"
 ): Promise<AnalysisSummary | null> {
   await connectToDatabase();
   const ownerObjectId = assertValidObjectId(userId, "user");
-  const latest = await AnalysisModel.findOne({ userId: ownerObjectId })
+  const filter: Record<string, unknown> = { userId: ownerObjectId };
+  if (analysisType) {
+    filter.analysisType = analysisType;
+  }
+
+  const latest = await AnalysisModel.findOne(filter)
     .sort({ createdAt: -1 })
     .lean();
 
@@ -322,9 +401,13 @@ export async function getLatestUserAnalysisSummary(
 export async function listUserAnalysisSummaries(
   userId: string,
   pagination: PaginationParams,
-  filters: AnalysisQueryFilters = {}
+  filters: AnalysisQueryFilters = {},
+  options: { includeParsedData?: boolean; compact?: boolean } = {}
 ): Promise<PaginatedResult<AnalysisSummary>> {
-  const result = await listUserAnalyses(userId, pagination, filters);
+  const includeParsedData = options.includeParsedData ?? true;
+  const result = await listUserAnalyses(userId, pagination, filters, {
+    compact: options.compact,
+  });
   if (result.items.length === 0) {
     return { items: [], pagination: result.pagination };
   }
@@ -340,7 +423,7 @@ export async function listUserAnalysisSummaries(
 
   const [resumes, jobs] = await Promise.all([
     ResumeModel.find({ _id: { $in: resumeIds } })
-      .select("fileName parsedData")
+      .select(includeParsedData ? "fileName parsedData" : "fileName")
       .lean(),
     jobIds.length > 0
       ? JobDescriptionModel.find({ _id: { $in: jobIds } })
@@ -373,12 +456,33 @@ export async function deleteOwnedAnalysis(
 ): Promise<{ deleted: true; id: string }> {
   await getOwnedAnalysis(analysisId, userId);
   const objectId = assertValidObjectId(analysisId, "analysis");
-  await AnalysisModel.findByIdAndDelete(objectId);
+  await AnalysisModel.findOneAndDelete({
+    _id: objectId,
+    userId: assertValidObjectId(userId, "user"),
+  });
   return { deleted: true, id: analysisId };
 }
 
+interface DashboardAggregateFacetResult {
+  overall: Array<{ totalAnalyses: number; avgAll: number | null }>;
+  atsStats: Array<{
+    count: number;
+    avgScore: number | null;
+    firstScore: number;
+    lastScore: number;
+  }>;
+  matchStats: Array<{ count: number; highestScore: number | null }>;
+  recentHistory: Array<{
+    title: string;
+    analysisType: "ats" | "job_match";
+    overallScore: number;
+    createdAt: Date;
+  }>;
+}
+
 /**
- * Aggregate live KPIs, score progression chart series, and recent analyses for a user's dashboard.
+ * Aggregate live KPIs, score progression chart series, and recent analyses for a user's dashboard
+ * without loading unbounded historical analysis documents into application memory.
  */
 export async function getDashboardAnalytics(
   userId: string
@@ -386,47 +490,93 @@ export async function getDashboardAnalytics(
   await connectToDatabase();
   const ownerObjectId = assertValidObjectId(userId, "user");
 
-  const [totalResumes, recentResult, allScores] = await Promise.all([
+  const [totalResumes, recentResult, facetRows] = await Promise.all([
     ResumeModel.countDocuments({ userId: ownerObjectId }),
     listUserAnalysisSummaries(
       userId,
       { page: 1, limit: 5, skip: 0 },
-      { sort: "date-desc" }
+      { sort: "date-desc" },
+      { includeParsedData: false, compact: true }
     ),
-    AnalysisModel.find({ userId: ownerObjectId })
-      .sort({ createdAt: 1 })
-      .select("title analysisType overallScore createdAt")
-      .lean(),
+    AnalysisModel.aggregate<DashboardAggregateFacetResult>([
+      { $match: { userId: ownerObjectId } },
+      { $sort: { createdAt: 1 } },
+      {
+        $facet: {
+          overall: [
+            {
+              $group: {
+                _id: null,
+                totalAnalyses: { $sum: 1 },
+                avgAll: { $avg: "$overallScore" },
+              },
+            },
+          ],
+          atsStats: [
+            { $match: { analysisType: "ats" } },
+            {
+              $group: {
+                _id: null,
+                count: { $sum: 1 },
+                avgScore: { $avg: "$overallScore" },
+                firstScore: { $first: "$overallScore" },
+                lastScore: { $last: "$overallScore" },
+              },
+            },
+          ],
+          matchStats: [
+            { $match: { analysisType: "job_match" } },
+            {
+              $group: {
+                _id: null,
+                count: { $sum: 1 },
+                highestScore: { $max: "$overallScore" },
+              },
+            },
+          ],
+          recentHistory: [
+            { $sort: { createdAt: -1 } },
+            { $limit: 12 },
+            { $sort: { createdAt: 1 } },
+            {
+              $project: {
+                _id: 0,
+                title: 1,
+                analysisType: 1,
+                overallScore: 1,
+                createdAt: 1,
+              },
+            },
+          ],
+        },
+      },
+    ]),
   ]);
 
-  const atsScores = allScores
-    .filter((item) => item.analysisType === "ats")
-    .map((item) => item.overallScore);
-  const matchScores = allScores
-    .filter((item) => item.analysisType === "job_match")
-    .map((item) => item.overallScore);
-  const allOverallScores = allScores.map((item) => item.overallScore);
+  const stats = facetRows[0];
+  const overall = stats?.overall[0];
+  const ats = stats?.atsStats[0];
+  const matches = stats?.matchStats[0];
+  const historyRows = stats?.recentHistory ?? [];
 
-  const averageBase = atsScores.length > 0 ? atsScores : allOverallScores;
+  const totalAnalyses = overall?.totalAnalyses ?? 0;
+  const averageRaw =
+    ats && ats.count > 0 ? ats.avgScore : (overall?.avgAll ?? null);
   const averageAtsScore =
-    averageBase.length > 0
-      ? Math.round(
-          averageBase.reduce((sum, score) => sum + score, 0) / averageBase.length
-        )
-      : null;
+    typeof averageRaw === "number" ? Math.round(averageRaw) : null;
 
   const scoreDelta =
-    atsScores.length >= 2
-      ? atsScores[atsScores.length - 1] - atsScores[0]
-      : null;
+    ats && ats.count >= 2 ? ats.lastScore - ats.firstScore : null;
 
+  const totalJobMatches = matches?.count ?? 0;
   const highestMatchScore =
-    matchScores.length > 0 ? Math.max(...matchScores) : null;
+    typeof matches?.highestScore === "number" ? matches.highestScore : null;
 
-  const scoreHistory: ScoreHistoryPoint[] = allScores.slice(-12).map((item) => ({
+  const scoreHistory: ScoreHistoryPoint[] = historyRows.map((item) => ({
     date: item.createdAt.toLocaleDateString("en-US", {
       month: "short",
       day: "2-digit",
+      timeZone: "UTC",
     }),
     atsScore: item.analysisType === "ats" ? item.overallScore : null,
     matchScore: item.analysisType === "job_match" ? item.overallScore : null,
@@ -435,10 +585,10 @@ export async function getDashboardAnalytics(
 
   return {
     totalResumes,
-    totalAnalyses: allScores.length,
+    totalAnalyses,
     averageAtsScore,
     scoreDelta,
-    totalJobMatches: matchScores.length,
+    totalJobMatches,
     highestMatchScore,
     recentAnalyses: recentResult.items,
     scoreHistory,
@@ -446,11 +596,15 @@ export async function getDashboardAnalytics(
 }
 
 /**
- * Permanently delete all database records owned by a user during account deletion.
+ * Permanently delete all database records AND stored resume binaries owned by a user during account deletion.
  */
 export async function deleteUserAccountData(userId: string): Promise<void> {
   await connectToDatabase();
   const ownerObjectId = assertValidObjectId(userId, "user");
+
+  const storedResumes = await ResumeModel.find({ userId: ownerObjectId })
+    .select("fileUrl storagePublicId")
+    .lean();
 
   await Promise.all([
     AnalysisModel.deleteMany({ userId: ownerObjectId }),
@@ -459,4 +613,14 @@ export async function deleteUserAccountData(userId: string): Promise<void> {
   ]);
 
   await UserModel.findByIdAndDelete(ownerObjectId);
+
+  await Promise.allSettled(
+    storedResumes.map((resume) =>
+      deleteStoredResumeFile({
+        fileUrl: resume.fileUrl,
+        storagePublicId: resume.storagePublicId,
+      })
+    )
+  );
+  await deleteUserUploadsDirectory(userId);
 }

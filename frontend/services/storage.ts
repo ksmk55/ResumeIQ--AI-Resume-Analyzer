@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sanitizeResumeFileName } from "@/lib/validations/resume";
 
 export interface StoredResumeFile {
   fileUrl: string;
@@ -8,17 +9,38 @@ export interface StoredResumeFile {
   provider: "cloudinary" | "local";
 }
 
+const UPLOADS_ROOT = path.resolve(process.cwd(), ".uploads");
+const SAFE_USER_SEGMENT_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+
 function isCloudinaryConfigured(): boolean {
-  return Boolean(
+    return Boolean(
     process.env.CLOUDINARY_CLOUD_NAME?.trim() &&
       process.env.CLOUDINARY_API_KEY?.trim() &&
       process.env.CLOUDINARY_API_SECRET?.trim()
   );
 }
 
-function sanitizeStorageFileName(fileName: string): string {
-  const base = path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return base || "resume";
+function assertSafeUserSegment(userId: string): string {
+  if (!SAFE_USER_SEGMENT_RE.test(userId)) {
+    throw new Error("Invalid user storage path segment.");
+  }
+  return userId;
+}
+
+function resolveContainedUploadPath(relativeStoragePath: string): string | null {
+  if (!relativeStoragePath || path.isAbsolute(relativeStoragePath)) {
+    return null;
+  }
+  const resolved = path.resolve(UPLOADS_ROOT, relativeStoragePath);
+  const relative = path.relative(UPLOADS_ROOT, resolved);
+  if (
+    !relative ||
+    relative.startsWith("..") ||
+    path.isAbsolute(relative)
+  ) {
+    return null;
+  }
+  return resolved;
 }
 
 function signCloudinaryParams(
@@ -46,7 +68,8 @@ export async function storeResumeFile(options: {
   buffer: Buffer;
   mimeType: string;
 }): Promise<StoredResumeFile> {
-  const safeName = sanitizeStorageFileName(options.fileName);
+  const safeUserId = assertSafeUserSegment(options.userId);
+  const safeName = sanitizeResumeFileName(options.fileName);
   const uniqueSuffix = `${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
 
   if (isCloudinaryConfigured()) {
@@ -55,7 +78,7 @@ export async function storeResumeFile(options: {
     const apiSecret = process.env.CLOUDINARY_API_SECRET!.trim();
 
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const folder = `resumeiq/resumes/${options.userId}`;
+    const folder = `resumeiq/resumes/${safeUserId}`;
     const publicId = `${uniqueSuffix}_${safeName}`;
     const accessMode = "authenticated";
 
@@ -112,15 +135,19 @@ export async function storeResumeFile(options: {
   }
 
   // Private local storage outside public/ (never directly served over HTTP)
-  const localRoot = path.resolve(process.cwd(), ".uploads", options.userId);
-  await fs.mkdir(localRoot, { recursive: true });
   const storedName = `${uniqueSuffix}_${safeName}`;
-  const fullPath = path.join(localRoot, storedName);
+  const relativeStorageId = `${safeUserId}/${storedName}`;
+  const fullPath = resolveContainedUploadPath(relativeStorageId);
+  if (!fullPath) {
+    throw new Error("Invalid local storage path.");
+  }
+
+  await fs.mkdir(path.dirname(fullPath), { recursive: true });
   await fs.writeFile(fullPath, options.buffer);
 
   return {
-    fileUrl: `local://.uploads/${options.userId}/${storedName}`,
-    storagePublicId: `${options.userId}/${storedName}`,
+    fileUrl: `local://.uploads/${relativeStorageId}`,
+    storagePublicId: relativeStorageId,
     provider: "local",
   };
 }
@@ -132,17 +159,15 @@ export async function deleteStoredResumeFile(options: {
   fileUrl: string;
   storagePublicId?: string | null;
 }): Promise<void> {
-  if (
-    options.fileUrl.startsWith("local://") &&
-    options.storagePublicId &&
-    !options.storagePublicId.includes("..")
-  ) {
-    const localPath = path.resolve(
-      process.cwd(),
-      ".uploads",
-      options.storagePublicId
-    );
-    await fs.rm(localPath, { force: true });
+  if (options.fileUrl.startsWith("demo://")) {
+    return;
+  }
+
+  if (options.fileUrl.startsWith("local://") && options.storagePublicId) {
+    const containedPath = resolveContainedUploadPath(options.storagePublicId);
+    if (containedPath) {
+      await fs.rm(containedPath, { force: true });
+    }
     return;
   }
 
@@ -173,5 +198,18 @@ export async function deleteStoredResumeFile(options: {
       body,
       signal: AbortSignal.timeout(10000),
     }).catch(() => undefined);
+  }
+}
+
+/**
+ * Remove a deleted user's private local uploads folder safely within UPLOADS_ROOT.
+ */
+export async function deleteUserUploadsDirectory(userId: string): Promise<void> {
+  if (!SAFE_USER_SEGMENT_RE.test(userId)) {
+    return;
+  }
+  const userDir = resolveContainedUploadPath(userId);
+  if (userDir) {
+    await fs.rm(userDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

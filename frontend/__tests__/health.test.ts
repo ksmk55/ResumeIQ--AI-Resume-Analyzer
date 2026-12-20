@@ -33,7 +33,7 @@ describe("GET /api/health", () => {
 
     expect(response.status).toBe(200);
     expect(json.success).toBe(true);
-    expect(json.data.status).toBe("ok");
+    expect(json.data.status).toBe("degraded");
     expect(json.data.dependencies.aiService.reachable).toBe(false);
     expect(json.data.dependencies.aiService.status).toBe("unreachable");
   });

@@ -16,7 +16,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           {children}
           <p className="flex items-center justify-center gap-1.5 text-center text-xs text-[var(--muted-foreground)]">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Protected authentication & encrypted session storage (wired in Phase 4)
+            Protected authentication & encrypted session storage
           </p>
         </div>
       </main>

@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.uploads/
+node_modules/
+.next/
+coverage/
+__tests__/
+.tsupgrader/
+*.log
+*.tsbuildinfo
+.git/

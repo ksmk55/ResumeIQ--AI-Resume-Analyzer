@@ -4,6 +4,7 @@ import { ThemeProvider } from "@/components/providers/theme-provider";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { AnalysisReportView } from "@/components/analysis/analysis-report-view";
 import { AtsAnalysisLauncher } from "@/components/analysis/ats-analysis-launcher";
+import { LoginForm } from "@/components/auth/login-form";
 import { DashboardOverview } from "@/components/dashboard/dashboard-overview";
 import { HistoryWorkspace } from "@/components/history/history-workspace";
 import { JobMatchWorkspace } from "@/components/jobs/job-match-workspace";
@@ -13,6 +14,7 @@ import { PREVIEW_ANALYSES, PREVIEW_RESUMES, PREVIEW_USER } from "@/lib/mock-data
 
 const pushMock = vi.fn();
 const refreshMock = vi.fn();
+const signInMock = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -40,6 +42,7 @@ vi.mock("next-auth/react", () => ({
     status: "authenticated",
     update: vi.fn().mockResolvedValue(null),
   }),
+  signIn: (...args: unknown[]) => signInMock(...args),
   signOut: vi.fn().mockResolvedValue(undefined),
   SessionProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -327,5 +330,52 @@ describe("Phase 2/4 Interactive Workspaces", () => {
 
     expect(screen.getByText(/no scores yet/i)).toBeInTheDocument();
     expect(screen.getByText(/no analyses recorded yet/i)).toBeInTheDocument();
+  });
+
+  it("fills credentials and signs in via quick demo account cards in LoginForm", async () => {
+    pushMock.mockClear();
+    refreshMock.mockClear();
+    signInMock.mockReset();
+    signInMock.mockResolvedValue({ ok: true, error: null });
+
+    renderWithProviders(<LoginForm googleEnabled={false} demoEnabled />);
+
+    const fillButton = screen.getByRole("button", {
+      name: "Fill Full-Stack Developer credentials",
+    });
+    fireEvent.click(fillButton);
+
+    const emailInput = document.getElementById("login-email") as HTMLInputElement;
+    const passwordInput = document.getElementById(
+      "login-password"
+    ) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(emailInput.value).toBe("demo@resumeiq.dev");
+      expect(passwordInput.value).toBe("DemoPass123!");
+    });
+
+    const demoLoginButton = screen.getByRole("button", {
+      name: "Demo Sign In as Full-Stack Developer",
+    });
+    fireEvent.click(demoLoginButton);
+
+    await waitFor(() => {
+      expect(signInMock).toHaveBeenCalledWith("credentials", {
+        email: "demo@resumeiq.dev",
+        password: "DemoPass123!",
+        redirect: false,
+      });
+      expect(pushMock).toHaveBeenCalledWith("/dashboard");
+      expect(refreshMock).toHaveBeenCalled();
+    });
+
+    cleanup();
+    renderWithProviders(<LoginForm googleEnabled={false} demoEnabled={false} />);
+    expect(
+      screen.queryByRole("button", {
+        name: "Demo Sign In as Full-Stack Developer",
+      })
+    ).not.toBeInTheDocument();
   });
 });

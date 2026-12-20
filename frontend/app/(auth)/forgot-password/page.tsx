@@ -31,6 +31,7 @@ export default function ForgotPasswordPage() {
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<ForgotPasswordInput>({
     resolver: zodResolver(forgotPasswordSchema),
@@ -79,14 +80,25 @@ export default function ForgotPasswordPage() {
         {submittedEmail ? (
           <div className="space-y-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm">
             <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
               Request processed
             </div>
             <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
-              If a credentials account exists for <strong>{submittedEmail}</strong>,
-              a reset token valid for 30 minutes has been generated. In local
-              development, inspect the Next.js server log for the reset URL.
+              If an email/password account exists for{" "}
+              <strong className="text-[var(--foreground)]">{submittedEmail}</strong>,
+              password reset instructions valid for 30 minutes have been prepared.
             </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSubmittedEmail(null);
+                reset();
+              }}
+            >
+              Try another email
+            </Button>
           </div>
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
@@ -95,11 +107,17 @@ export default function ForgotPasswordPage() {
               <Input
                 id="forgot-email"
                 type="email"
+                autoComplete="email"
                 placeholder="you@example.com"
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "forgot-email-error" : undefined}
                 {...register("email")}
               />
               {errors.email ? (
-                <p className="text-xs text-red-600 dark:text-red-400">
+                <p
+                  id="forgot-email-error"
+                  className="text-xs text-red-600 dark:text-red-400"
+                >
                   {errors.email.message}
                 </p>
               ) : null}

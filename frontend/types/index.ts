@@ -39,9 +39,10 @@ export interface UserProfile {
   name: string;
   email: string;
   provider: "credentials" | "google";
-  profileImage?: string;
+  profileImage?: string | null;
   themePreference: ThemePreference;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ParsedResumeData {
@@ -82,9 +83,29 @@ export interface ResumeRecord {
   fileName: string;
   fileType: "pdf" | "docx";
   fileSizeBytes: number;
+  pageCount?: number;
+  securityWarnings?: string[];
   parsedData: ParsedResumeData;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ResumeOption {
+  id: string;
+  title: string;
+  fileName: string;
+  fileType: "pdf" | "docx";
+  createdAt: string;
+}
+
+export interface SavedJobRecord {
+  id: string;
+  jobTitle: string;
+  companyName: string;
+  description: string;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  createdAt: string;
 }
 
 export interface ScoreBreakdownItem {
@@ -137,6 +158,7 @@ export interface AnalysisSummary {
   companyName?: string;
   analysisType: "ats" | "job_match";
   overallScore: number;
+  cosineSimilarity?: number;
   disclaimer?: string;
   scoreBreakdown: ScoreBreakdownItem[];
   matchedSkills: string[];
@@ -147,6 +169,7 @@ export interface AnalysisSummary {
   strengths: string[];
   weaknesses: string[];
   missingInformation: string[];
+  securityWarnings?: string[];
   recommendations: ImprovementRecommendation[];
   skillGaps: SkillGapRecommendation[];
   experienceAlignment?: {

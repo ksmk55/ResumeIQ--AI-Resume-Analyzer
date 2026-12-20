@@ -189,7 +189,7 @@ describe("Phase 7 ATS Compatibility Scoring API & Persistence", () => {
     );
 
     const updateResumeSpy = vi
-      .spyOn(ResumeModel, "findByIdAndUpdate")
+      .spyOn(ResumeModel, "findOneAndUpdate")
       .mockResolvedValueOnce({} as never);
 
     const createdAt = new Date("2026-12-05T14:00:00.000Z");
@@ -408,7 +408,7 @@ describe("Phase 7 ATS Compatibility Scoring API & Persistence", () => {
       expires: "2099-01-01T00:00:00.000Z",
     } as never);
     const deleteSpy = vi
-      .spyOn(AnalysisModel, "findByIdAndDelete")
+      .spyOn(AnalysisModel, "findOneAndDelete")
       .mockResolvedValueOnce(analysisDoc as never);
 
     const delRes = await deleteAnalysisDelete(

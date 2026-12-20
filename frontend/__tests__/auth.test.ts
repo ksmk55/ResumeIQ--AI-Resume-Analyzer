@@ -9,6 +9,7 @@ import {
   verifyPassword,
 } from "@/lib/auth/password";
 import { clearRateLimitStore, enforceRateLimit, RateLimitError } from "@/lib/rate-limit";
+import { handleApiError } from "@/lib/db/errors";
 import { UserModel } from "@/models";
 
 vi.mock("@/lib/auth", () => ({
@@ -282,5 +283,32 @@ describe("Phase 4 Authentication, Security & Protected Routes", () => {
 
   it("provides a development-only fallback secret so /api/auth/session does not throw MissingSecret", () => {
     expect(authConfig.secret).toBeTruthy();
+  });
+
+  it("includes Retry-After header on RateLimitError and blocks revoked tokenVersion sessions", async () => {
+    const rateRes = handleApiError(new RateLimitError(42));
+    expect(rateRes.status).toBe(429);
+    expect(rateRes.headers.get("Retry-After")).toBe("42");
+
+    const userId = new Types.ObjectId().toString();
+    vi.mocked(authModule.auth).mockResolvedValueOnce({
+      user: {
+        id: userId,
+        name: "Stale User",
+        email: "stale@example.com",
+        provider: "credentials",
+        themePreference: "system",
+        tokenVersion: 0,
+      },
+      expires: "2099-01-01T00:00:00.000Z",
+    } as never);
+    vi.spyOn(UserModel, "findById").mockReturnValueOnce({
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({ _id: userId, tokenVersion: 1 }),
+      }),
+    } as never);
+
+    const revokedRes = await profileGet();
+    expect(revokedRes.status).toBe(401);
   });
 });

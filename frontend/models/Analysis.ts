@@ -17,6 +17,7 @@ export interface IAnalysis {
   title: string;
   analysisType: "ats" | "job_match";
   overallScore: number;
+  cosineSimilarity?: number;
   disclaimer?: string;
   scoreBreakdown: ScoreBreakdownItem[];
   matchedSkills: string[];
@@ -29,6 +30,7 @@ export interface IAnalysis {
   strengths: string[];
   weaknesses: string[];
   missingInformation: string[];
+  securityWarnings?: string[];
   experienceAlignment?: {
     score: number;
     summary: string;
@@ -131,7 +133,6 @@ const analysisSchema = new Schema<IAnalysis>(
       type: Schema.Types.ObjectId,
       ref: "User",
       required: [true, "User reference is required"],
-      index: true,
     },
     resumeId: {
       type: Schema.Types.ObjectId,
@@ -162,6 +163,12 @@ const analysisSchema = new Schema<IAnalysis>(
       min: [0, "Overall score cannot be less than 0"],
       max: [100, "Overall score cannot exceed 100"],
     },
+    cosineSimilarity: {
+      type: Number,
+      min: 0,
+      max: 1,
+      default: undefined,
+    },
     disclaimer: {
       type: String,
       trim: true,
@@ -180,6 +187,7 @@ const analysisSchema = new Schema<IAnalysis>(
     strengths: { type: [String], default: [] },
     weaknesses: { type: [String], default: [] },
     missingInformation: { type: [String], default: [] },
+    securityWarnings: { type: [String], default: [] },
     experienceAlignment: { type: alignmentSchema, default: undefined },
     educationAlignment: { type: alignmentSchema, default: undefined },
   },
@@ -191,6 +199,7 @@ const analysisSchema = new Schema<IAnalysis>(
 );
 
 analysisSchema.index({ userId: 1, createdAt: -1 });
+analysisSchema.index({ userId: 1, analysisType: 1, createdAt: -1 });
 analysisSchema.index({ userId: 1, overallScore: -1 });
 analysisSchema.index({ userId: 1, resumeId: 1 });
 

@@ -1,5 +1,6 @@
 """Job description matching engine using Scikit-learn TF-IDF, cosine similarity, and NLP."""
 
+import math
 import re
 
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -20,13 +21,19 @@ from app.services.ats_scorer import (
     _score_readability,
     _score_structure,
 )
-from app.services.keyword_extractor import RESUME_STOP_WORDS, extract_keywords, get_nlp_pipeline
+from app.services.keyword_extractor import (
+    RESUME_STOP_WORDS,
+    TECH_TOKEN_PATTERN,
+    extract_keywords,
+    get_nlp_pipeline,
+)
 from app.services.resume_parser_nlp import parse_resume_nlp, segment_resume_sections
 from app.services.skill_extractor import (
     extract_skills,
     get_related_skills,
     normalize_skill_name,
 )
+from app.utils.text_cleaner import detect_prompt_injection_patterns
 
 JOB_MATCH_DISCLAIMER = (
     "Application-specific job compatibility estimate combining TF-IDF cosine similarity, "
@@ -39,13 +46,22 @@ YEARS_REQUIRED_RE = re.compile(
 )
 
 EDUCATION_REQ_RE = re.compile(
-    r"\b(b\.?s\.?|m\.?s\.?|b\.?tech|m\.?tech|ph\.?d|bachelor(?:'s)?|master(?:'s)?|computer science|software engineering|information technology)\b",
+    r"\b(b\.?s\.?|m\.?s\.?|b\.?tech|m\.?tech|ph\.?d|doctorate|bachelor(?:'s)?|master(?:'s)?|computer science|software engineering|information technology)\b",
     re.IGNORECASE,
 )
 
 
 def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
+
+
+def _contains_token(text: str, term: str) -> bool:
+    escaped = re.escape(term.strip())
+    if not escaped:
+        return False
+    return bool(
+        re.search(rf"(?<![A-Za-z0-9_+#]){escaped}(?![A-Za-z0-9_+#])", text, re.IGNORECASE)
+    )
 
 
 def _dedupe_normalized_skills(skills: list[str]) -> list[str]:
@@ -71,21 +87,20 @@ def compute_tfidf_cosine_similarity(resume_text: str, job_text: str) -> float:
         vectorizer = TfidfVectorizer(
             ngram_range=(1, 2),
             stop_words=list(RESUME_STOP_WORDS),
-            token_pattern=r"(?u)\b[A-Za-z][A-Za-z0-9+#.-]{1,30}\b",
+            token_pattern=TECH_TOKEN_PATTERN,
             sublinear_tf=True,
         )
         matrix = vectorizer.fit_transform([resume_text, job_text])
         score = float(cosine_similarity(matrix[0:1], matrix[1:2])[0][0])
+        if not math.isfinite(score):
+            return 0.0
         return max(0.0, min(1.0, score))
     except ValueError:
         return 0.0
 
 
-def _compute_lemma_jaccard(resume_text: str, job_text: str) -> float:
+def _compute_lemma_jaccard(resume_doc, job_doc, has_model: bool) -> float:
     """Compute lemmatized content-word similarity via spaCy tokenizer/lemmatizer."""
-    nlp, has_model = get_nlp_pipeline()
-    resume_doc = nlp(resume_text[:40_000])
-    job_doc = nlp(job_text[:40_000])
 
     def content_tokens(doc) -> set[str]:
         tokens: set[str] = set()
@@ -148,8 +163,7 @@ def _match_skills(
             *[h for exp in parsed.experience for h in exp.highlights],
             *[f"{p.name} {p.description} {' '.join(p.technologies)}" for p in parsed.projects],
         ]
-    ).lower()
-    lowered_resume = resume_text.lower()
+    )
 
     matched: list[str] = []
     partial: list[str] = []
@@ -158,21 +172,15 @@ def _match_skills(
 
     for skill in target_skills:
         key = skill.lower()
-        boundary_pattern = re.compile(
-            rf"(?<![A-Za-z0-9_+#]){re.escape(key)}(?![A-Za-z0-9_+#])",
-            re.IGNORECASE,
-        )
-
-        if key in resume_skill_set or boundary_pattern.search(lowered_resume):
+        if key in resume_skill_set or _contains_token(resume_text, skill):
             matched.append(skill)
             continue
 
-        # Check adjacent/ecosystem transferable skills parsed in the resume
         related_hit = next(
             (rel for rel in get_related_skills(skill) if rel.lower() in resume_skill_set),
             None,
         )
-        if related_hit or (key in narrative_text):
+        if related_hit or _contains_token(narrative_text, skill):
             partial.append(skill)
             if related_hit:
                 transferable_map[key] = related_hit
@@ -203,7 +211,7 @@ def _evaluate_experience_alignment(
         + [parsed.summary.lower() if parsed.summary else ""]
     )
     role_overlap = (
-        sum(1 for tok in role_tokens if tok in resume_role_text) / len(role_tokens)
+        sum(1 for tok in role_tokens if _contains_token(resume_role_text, tok)) / len(role_tokens)
         if role_tokens
         else 0.5
     )
@@ -217,7 +225,6 @@ def _evaluate_experience_alignment(
     else:
         score = 15
 
-    # Penalize realistically when JD specifies senior years and candidate lacks role history
     if required_years and required_years >= 4 and exp_count < 2:
         score = min(score, 48)
     elif required_years and required_years >= 2 and exp_count == 0:
@@ -240,7 +247,7 @@ def _evaluate_education_alignment(
     parsed: ParsedResumeData,
     job_description: str,
 ) -> AlignmentItem:
-    jd_degrees = EDUCATION_REQ_RE.findall(job_description)
+    jd_degrees = [m.lower() for m in EDUCATION_REQ_RE.findall(job_description)]
     has_edu = len(parsed.education) > 0
 
     if not has_edu:
@@ -252,10 +259,23 @@ def _evaluate_education_alignment(
 
     top = parsed.education[0]
     edu_text = f"{top.degree} {top.field_of_study or ''} {top.institution}".lower()
-    if any(k in edu_text for k in ("computer", "software", "engineering", "b.tech", "b.s", "m.s", "m.tech", "b.e")):
+    is_tech_degree = any(
+        k in edu_text
+        for k in ("computer", "software", "engineering", "b.tech", "b.s", "m.s", "m.tech", "b.e", "ph.d", "phd")
+    )
+    requires_phd = any(k in jd_degrees for k in ("ph.d", "phd", "doctorate"))
+    requires_masters = any("master" in k or k in ("m.s", "m.s.", "m.tech") for k in jd_degrees)
+    has_phd = "ph.d" in edu_text or "phd" in edu_text or "doctorate" in edu_text
+    has_masters = has_phd or "master" in edu_text or "m.s" in edu_text or "m.tech" in edu_text
+
+    if requires_phd and not has_phd:
+        score = 55 if is_tech_degree else 40
+    elif requires_masters and not has_masters:
+        score = 74 if is_tech_degree else 58
+    elif is_tech_degree:
         score = 92
     else:
-        score = 76
+        score = 76 if not jd_degrees else 64
 
     return AlignmentItem(
         score=score,
@@ -284,24 +304,24 @@ def match_resume_to_job(
         _match_skills(resume_text, resolved_parsed, req_list, pref_list, job_description)
     )
 
+    nlp, has_model = get_nlp_pipeline()
+    resume_doc = nlp(resume_text[:40_000])
+    job_doc = nlp(job_description[:40_000])
+
     cosine_score = compute_tfidf_cosine_similarity(resume_text, job_description)
-    lemma_jaccard = _compute_lemma_jaccard(resume_text, job_description)
+    lemma_jaccard = _compute_lemma_jaccard(resume_doc, job_doc, has_model)
+    jd_keywords = extract_keywords(job_description, top_k=20, doc=job_doc)
 
-    jd_keywords = extract_keywords(job_description, top_k=20)
-    resume_lower = resume_text.lower()
     resume_skill_keys = {s.lower() for s in resolved_parsed.technical_skills}
-
     matched_keywords: list[str] = []
     missing_keywords: list[str] = []
     for kw in jd_keywords:
-        kw_lower = kw.lower()
         normalized_kw = normalize_skill_name(kw).lower()
-        if kw_lower in resume_lower or normalized_kw in resume_skill_keys:
+        if _contains_token(resume_text, kw) or normalized_kw in resume_skill_keys:
             matched_keywords.append(kw)
         else:
             missing_keywords.append(kw)
 
-    # Compute weighted skills score (max 25): required skills carry 2x weight vs preferred
     total_weight = 0.0
     earned_weight = 0.0
     for skill in [*matched_skills, *partial_skills, *missing_skills]:
@@ -312,12 +332,13 @@ def match_resume_to_job(
         elif skill in partial_skills:
             earned_weight += weight * 0.5
 
-    skills_ratio = earned_weight / total_weight if total_weight > 0 else 0.35
+    skills_ratio = earned_weight / total_weight if total_weight > 0 else 0.0
     skills_points = _clamp(round(skills_ratio * 25), 0, 25)
 
     kw_ratio = len(matched_keywords) / len(jd_keywords) if jd_keywords else 0.0
-    # Combine TF-IDF cosine, keyword ratio, and lemma overlap realistically without inflation
-    combined_keyword_signal = min(1.0, cosine_score * 0.85 + kw_ratio * 0.45 + lemma_jaccard * 0.25)
+    combined_keyword_signal = min(
+        1.0, cosine_score * 0.50 + kw_ratio * 0.35 + lemma_jaccard * 0.15
+    )
     keywords_points = _clamp(round(combined_keyword_signal * 25), 0, 25)
 
     exp_alignment = _evaluate_experience_alignment(resolved_parsed, job_title, job_description)
@@ -326,12 +347,13 @@ def match_resume_to_job(
     experience_points = _clamp(round((exp_alignment.score / 100) * 20), 0, 20)
     education_points = _clamp(round((edu_alignment.score / 100) * 10), 0, 10)
 
-    # Scale ATS structural baseline categories cleanly to remaining 20 pts (8 + 5 + 4 + 3)
     sections = segment_resume_sections(resume_text)
     bullets = _collect_bullets(resolved_parsed)
+    security_warnings = detect_prompt_injection_patterns(f"{resume_text}\n{job_description}")
+
     struct_raw, struct_missing = _score_structure(sections, resolved_parsed)
     comp_raw, comp_missing = _score_completeness(resolved_parsed)
-    fmt_raw = _score_formatting(resume_text, 1, [])
+    fmt_raw = _score_formatting(resume_text, 1, security_warnings)
     read_raw = _score_readability(resume_text, bullets)
 
     structure_item = ScoreBreakdownItem(
@@ -405,7 +427,6 @@ def match_resume_to_job(
 
     overall_score = _clamp(sum(item.score for item in breakdown), 0, 100)
 
-    # Prioritize required missing skills first, then required partial skills, then preferred missing
     ordered_missing = sorted(
         missing_skills,
         key=lambda s: 0 if priority_by_skill.get(s.lower()) == "required" else 1,
@@ -534,6 +555,7 @@ def match_resume_to_job(
         strengths=strengths,
         weaknesses=weaknesses,
         missing_information=missing_info,
+        security_warnings=security_warnings,
         skill_gaps=skill_gaps,
         recommendations=recommendations,
     )

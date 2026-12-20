@@ -1,10 +1,11 @@
 """Keyword and noun-phrase extraction powered by spaCy and Scikit-learn TF-IDF."""
 
-from functools import lru_cache
 import re
+import threading
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 import spacy
 from spacy.language import Language
+from spacy.tokens import Doc
 
 RESUME_STOP_WORDS = set(ENGLISH_STOP_WORDS) | {
     "resume",
@@ -43,38 +44,56 @@ RESUME_STOP_WORDS = set(ENGLISH_STOP_WORDS) | {
     "worked",
 }
 
-ALNUM_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9+#.-]{1,32}$")
+TECH_TOKEN_PATTERN = r"(?u)(?<![A-Za-z0-9_])[A-Za-z.][A-Za-z0-9+#.-]{0,30}(?![A-Za-z0-9_+#])"
+ALNUM_TOKEN_RE = re.compile(
+    r"^[a-z0-9.][a-z0-9+#.-]*(?:\s+[a-z0-9.][a-z0-9+#.-]*){0,1}$"
+)
+
+_NLP_LOCK = threading.Lock()
+_CACHED_PIPELINE: tuple[Language, bool] | None = None
 
 
-@lru_cache(maxsize=1)
 def get_nlp_pipeline() -> tuple[Language, bool]:
-    """Load spaCy English model if available, otherwise fall back cleanly to blank('en')."""
-    try:
-        nlp = spacy.load("en_core_web_sm")
-        return nlp, True
-    except Exception:
-        nlp = spacy.blank("en")
-        if "sentencizer" not in nlp.pipe_names:
-            nlp.add_pipe("sentencizer")
-        return nlp, False
+    """Thread-safely load spaCy English model if available, or fall back to blank('en')."""
+    global _CACHED_PIPELINE
+    if _CACHED_PIPELINE is not None and _CACHED_PIPELINE[1]:
+        return _CACHED_PIPELINE
+
+    with _NLP_LOCK:
+        if _CACHED_PIPELINE is not None and _CACHED_PIPELINE[1]:
+            return _CACHED_PIPELINE
+        try:
+            nlp = spacy.load("en_core_web_sm")
+            _CACHED_PIPELINE = (nlp, True)
+            return _CACHED_PIPELINE
+        except Exception:
+            if _CACHED_PIPELINE is None:
+                nlp = spacy.blank("en")
+                if "sentencizer" not in nlp.pipe_names:
+                    nlp.add_pipe("sentencizer")
+                _CACHED_PIPELINE = (nlp, False)
+            return _CACHED_PIPELINE
 
 
-def extract_keywords(text: str, top_k: int = 20) -> list[str]:
-    """Extract ranked domain keywords and keyphrases using TF-IDF + spaCy normalization."""
+def extract_keywords(
+    text: str,
+    top_k: int = 20,
+    doc: Doc | None = None,
+) -> list[str]:
+    """Extract ranked domain keywords and bigrams using TF-IDF + spaCy noun phrases."""
     if not text or not text.strip():
         return []
 
     nlp, has_model = get_nlp_pipeline()
-    doc = nlp(text[:100_000])
+    resolved_doc = doc if doc is not None else nlp(text[:100_000])
 
-    # Split into sentence/line documents so TF-IDF IDF weighting captures phrase salience
     segments = [
         line.strip()
         for line in text.splitlines()
         if len(line.strip().split()) >= 2
     ]
     if len(segments) < 2:
-        segments = [sent.text.strip() for sent in doc.sents if sent.text.strip()]
+        segments = [sent.text.strip() for sent in resolved_doc.sents if sent.text.strip()]
     if not segments:
         segments = [text]
 
@@ -84,7 +103,7 @@ def extract_keywords(text: str, top_k: int = 20) -> list[str]:
         vectorizer = TfidfVectorizer(
             ngram_range=(1, 2),
             stop_words=list(RESUME_STOP_WORDS),
-            token_pattern=r"(?u)\b[A-Za-z][A-Za-z0-9+#.-]{1,30}\b",
+            token_pattern=TECH_TOKEN_PATTERN,
             max_features=120,
         )
         matrix = vectorizer.fit_transform(segments)
@@ -92,18 +111,20 @@ def extract_keywords(text: str, top_k: int = 20) -> list[str]:
         mean_scores = matrix.mean(axis=0).A1
 
         for term, score in zip(feature_names, mean_scores):
-            cleaned = term.strip(".- ")
-            if not cleaned or cleaned.lower() in RESUME_STOP_WORDS:
+            cleaned = re.sub(r"\s+", " ", term).strip(" .-")
+            lowered = cleaned.lower()
+            if not cleaned or len(cleaned) < 2 and lowered not in {"c", "r"}:
                 continue
-            if not ALNUM_TOKEN_RE.match(cleaned.lower()):
+            if lowered in RESUME_STOP_WORDS:
+                continue
+            if not ALNUM_TOKEN_RE.match(lowered):
                 continue
             scored[cleaned] = max(scored.get(cleaned, 0.0), float(score))
     except ValueError:
-        # Fallback if text only contains stop words or single short tokens
         pass
 
     if has_model:
-        for chunk in doc.noun_chunks:
+        for chunk in resolved_doc.noun_chunks:
             phrase = re.sub(r"\s+", " ", chunk.text).strip(" .,-:;()[]")
             words = phrase.lower().split()
             if 1 <= len(words) <= 3 and all(w not in RESUME_STOP_WORDS for w in words):

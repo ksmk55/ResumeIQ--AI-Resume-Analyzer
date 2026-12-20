@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Loader2, UserPlus } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, UserPlus } from "lucide-react";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +26,7 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
   const router = useRouter();
   const { toast } = useToast();
   const [submitting, setSubmitting] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const {
@@ -86,16 +87,7 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
   };
 
   const handleGoogleSignUp = async () => {
-    if (!googleEnabled) {
-      toast({
-        variant: "info",
-        title: "Google OAuth not configured",
-        description:
-          "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.local to enable Google sign-up.",
-      });
-      return;
-    }
-
+    if (!googleEnabled) return;
     await signIn("google", { callbackUrl: "/dashboard" });
   };
 
@@ -109,22 +101,27 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          onClick={() => void handleGoogleSignUp()}
-        >
-          Sign up with Google
-        </Button>
+        {googleEnabled ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={submitting}
+              onClick={() => void handleGoogleSignUp()}
+            >
+              Sign up with Google
+            </Button>
 
-        <div className="relative flex items-center py-1">
-          <div className="flex-1 border-t border-[var(--border)]" />
-          <span className="px-3 text-xs uppercase text-[var(--muted-foreground)]">
-            or with email
-          </span>
-          <div className="flex-1 border-t border-[var(--border)]" />
-        </div>
+            <div className="relative flex items-center py-1">
+              <div className="flex-1 border-t border-[var(--border)]" />
+              <span className="px-3 text-xs uppercase text-[var(--muted-foreground)]">
+                or with email
+              </span>
+              <div className="flex-1 border-t border-[var(--border)]" />
+            </div>
+          </>
+        ) : null}
 
         {formError ? (
           <div
@@ -143,10 +140,12 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
               id="reg-name"
               placeholder="Aarav Sharma"
               autoComplete="name"
+              aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? "reg-name-error" : undefined}
               {...register("name")}
             />
             {errors.name ? (
-              <p className="text-xs text-red-600 dark:text-red-400">
+              <p id="reg-name-error" className="text-xs text-red-600 dark:text-red-400">
                 {errors.name.message}
               </p>
             ) : null}
@@ -159,26 +158,48 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
               type="email"
               placeholder="you@example.com"
               autoComplete="email"
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? "reg-email-error" : undefined}
               {...register("email")}
             />
             {errors.email ? (
-              <p className="text-xs text-red-600 dark:text-red-400">
+              <p id="reg-email-error" className="text-xs text-red-600 dark:text-red-400">
                 {errors.email.message}
               </p>
             ) : null}
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="reg-password">Password</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="reg-password">Password</Label>
+              <button
+                type="button"
+                onClick={() => setShowPasswords((prev) => !prev)}
+                aria-label={showPasswords ? "Hide passwords" : "Show passwords"}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              >
+                {showPasswords ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+                {showPasswords ? "Hide" : "Show"}
+              </button>
+            </div>
             <Input
               id="reg-password"
-              type="password"
+              type={showPasswords ? "text" : "password"}
               placeholder="At least 8 chars, 1 uppercase, 1 number"
               autoComplete="new-password"
+              aria-invalid={Boolean(errors.password)}
+              aria-describedby={errors.password ? "reg-password-error" : undefined}
               {...register("password")}
             />
             {errors.password ? (
-              <p className="text-xs text-red-600 dark:text-red-400">
+              <p
+                id="reg-password-error"
+                className="text-xs text-red-600 dark:text-red-400"
+              >
                 {errors.password.message}
               </p>
             ) : null}
@@ -188,13 +209,20 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
             <Label htmlFor="reg-confirm">Confirm Password</Label>
             <Input
               id="reg-confirm"
-              type="password"
+              type={showPasswords ? "text" : "password"}
               placeholder="Re-enter password"
               autoComplete="new-password"
+              aria-invalid={Boolean(errors.confirmPassword)}
+              aria-describedby={
+                errors.confirmPassword ? "reg-confirm-error" : undefined
+              }
               {...register("confirmPassword")}
             />
             {errors.confirmPassword ? (
-              <p className="text-xs text-red-600 dark:text-red-400">
+              <p
+                id="reg-confirm-error"
+                className="text-xs text-red-600 dark:text-red-400"
+              >
                 {errors.confirmPassword.message}
               </p>
             ) : null}
@@ -215,7 +243,7 @@ export function RegisterForm({ googleEnabled }: { googleEnabled: boolean }) {
         Already have an account?{" "}
         <Link
           href="/login"
-          className="ml-1 font-semibold text-[var(--primary)] hover:underline"
+          className="ml-1 font-semibold text-blue-700 hover:underline dark:text-blue-400"
         >
           Sign in
         </Link>

@@ -5,12 +5,17 @@ import { requirePageAuth } from "@/lib/auth/session";
 export const dynamic = "force-dynamic";
 
 export default async function ResumeUploadPage() {
-  await requirePageAuth("/resumes/upload");
+  const authUser = await requirePageAuth("/resumes/upload");
 
   return (
     <AppShell
       title="Upload Resume"
       description="Upload PDF or DOCX documents for structured parsing and ATS heuristic scoring"
+      user={{
+        name: authUser.name,
+        email: authUser.email,
+        provider: authUser.provider,
+      }}
     >
       <ResumeUploadForm />
     </AppShell>

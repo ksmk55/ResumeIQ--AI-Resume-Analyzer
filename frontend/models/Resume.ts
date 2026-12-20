@@ -13,9 +13,11 @@ export interface IResume {
   fileName: string;
   fileType: "pdf" | "docx";
   fileSizeBytes: number;
+  pageCount: number;
   fileUrl: string;
   storagePublicId?: string | null;
   extractedText: string;
+  securityWarnings: string[];
   parsedData: ParsedResumeData;
   createdAt: Date;
   updatedAt: Date;
@@ -87,7 +89,6 @@ const resumeSchema = new Schema<IResume>(
       type: Schema.Types.ObjectId,
       ref: "User",
       required: [true, "User reference is required"],
-      index: true,
     },
     title: {
       type: String,
@@ -113,6 +114,11 @@ const resumeSchema = new Schema<IResume>(
       min: [1, "File cannot be empty"],
       max: [MAX_RESUME_SIZE_BYTES, "File size exceeds the 5 MB limit"],
     },
+    pageCount: {
+      type: Number,
+      default: 1,
+      min: [1, "Page count must be at least 1"],
+    },
     fileUrl: {
       type: String,
       required: [true, "Storage URL or key is required"],
@@ -128,6 +134,10 @@ const resumeSchema = new Schema<IResume>(
       default: "",
       select: false,
       maxlength: [150000, "Extracted text exceeds maximum allowed length"],
+    },
+    securityWarnings: {
+      type: [String],
+      default: [],
     },
     parsedData: {
       type: parsedDataSchema,

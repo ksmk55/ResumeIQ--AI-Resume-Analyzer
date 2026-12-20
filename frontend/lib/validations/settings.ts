@@ -38,6 +38,18 @@ export const profilePatchSchema = z
     confirmPassword: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (
+      data.name === undefined &&
+      data.themePreference === undefined &&
+      data.newPassword === undefined
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["_root"],
+        message: "Provide at least one profile field to update.",
+      });
+    }
+
     if (data.newPassword) {
       if (!data.currentPassword) {
         ctx.addIssue({

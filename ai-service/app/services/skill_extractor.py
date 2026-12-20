@@ -2,7 +2,7 @@
 
 import re
 
-# Canonical technical skill -> alias list (lowercased)
+# Canonical technical skill -> alias list
 TECHNICAL_SKILL_TAXONOMY: dict[str, list[str]] = {
     "Python": ["python", "python3"],
     "TypeScript": ["typescript", "ts"],
@@ -10,17 +10,18 @@ TECHNICAL_SKILL_TAXONOMY: dict[str, list[str]] = {
     "Java": ["java"],
     "C++": ["c++", "cpp"],
     "C#": ["c#", "csharp"],
-    "Go": ["golang", "go"],
+    ".NET": [".net", "dotnet", "asp.net"],
+    "Go": ["golang", "Go"],
     "Rust": ["rust"],
     "SQL": ["sql"],
     "HTML": ["html", "html5"],
     "CSS": ["css", "css3"],
     "React": ["react", "react.js", "reactjs"],
-    "Next.js": ["next.js", "nextjs", "next"],
+    "Next.js": ["next.js", "nextjs", "NextJS"],
     "Vue.js": ["vue", "vue.js", "vuejs"],
     "Angular": ["angular"],
-    "Node.js": ["node.js", "nodejs", "node"],
-    "Express": ["express", "express.js", "expressjs"],
+    "Node.js": ["node.js", "nodejs", "Node"],
+    "Express": ["express.js", "expressjs", "Express", "ExpressJS"],
     "FastAPI": ["fastapi"],
     "Django": ["django"],
     "Flask": ["flask"],
@@ -32,7 +33,7 @@ TECHNICAL_SKILL_TAXONOMY: dict[str, list[str]] = {
     "MySQL": ["mysql"],
     "Redis": ["redis", "upstash"],
     "GraphQL": ["graphql"],
-    "REST APIs": ["rest", "rest api", "rest apis", "restful"],
+    "REST APIs": ["REST", "rest api", "rest apis", "restful"],
     "Docker": ["docker", "dockerfile", "docker-compose"],
     "Kubernetes": ["kubernetes", "k8s"],
     "AWS": ["aws", "amazon web services"],
@@ -40,7 +41,7 @@ TECHNICAL_SKILL_TAXONOMY: dict[str, list[str]] = {
     "Azure": ["azure", "microsoft azure"],
     "Vercel": ["vercel"],
     "Git": ["git"],
-    "GitHub": ["github", "github actions"],
+    "GitHub": ["github actions", "github"],
     "CI/CD": ["ci/cd", "cicd", "continuous integration"],
     "Linux": ["linux"],
     "PyTorch": ["pytorch"],
@@ -76,16 +77,16 @@ SOFT_SKILL_TAXONOMY: dict[str, list[str]] = {
     "Time Management": ["time management", "prioritization"],
 }
 
-# Short/ambiguous aliases that require case-sensitive or strict word-boundary checks
-STRICT_CASE_ALIASES = {"Go", "C#", "C++", "TS", "JS"}
+# Aliases that clash with common English words when matched case-insensitively
+CASE_SENSITIVE_ALIASES = {"Go", "NextJS", "Node", "Express", "ExpressJS", "REST"}
 
 
 def _compile_pattern(alias: str) -> re.Pattern[str]:
     escaped = re.escape(alias)
-    flags = 0 if alias.upper() in STRICT_CASE_ALIASES and alias in {"Go"} else re.IGNORECASE
-    if alias == "go":
-        # Match uppercase/title-case "Go" or "Golang", avoid normal English verb "go"
-        return re.compile(r"(?<![A-Za-z0-9_])Go(?![A-Za-z0-9_])")
+    flags = 0 if alias in CASE_SENSITIVE_ALIASES else re.IGNORECASE
+    if alias == "github":
+        # Avoid falsely tagging a raw https://github.com/username profile URL as a skill
+        return re.compile(r"(?<![A-Za-z0-9_+#.])github(?!\.(?:com|io))(?![A-Za-z0-9_+#])", re.IGNORECASE)
     return re.compile(rf"(?<![A-Za-z0-9_+#.]){escaped}(?![A-Za-z0-9_+#])", flags)
 
 
@@ -133,6 +134,8 @@ SKILL_ADJACENCY_MAP: dict[str, list[str]] = {
     "FastAPI": ["Python", "Django", "Flask", "REST APIs", "Pydantic"],
     "Django": ["Python", "FastAPI", "Flask", "PostgreSQL"],
     "Flask": ["Python", "FastAPI", "Django"],
+    "C#": [".NET", "Java", "SQL"],
+    ".NET": ["C#", "Azure", "SQL", "REST APIs"],
     "MongoDB": ["PostgreSQL", "MySQL", "Redis", "Prisma"],
     "PostgreSQL": ["SQL", "MySQL", "MongoDB", "Prisma"],
     "MySQL": ["SQL", "PostgreSQL"],
@@ -142,7 +145,7 @@ SKILL_ADJACENCY_MAP: dict[str, list[str]] = {
     "Kubernetes": ["Docker"],
     "AWS": ["GCP", "Azure"],
     "GCP": ["AWS", "Azure"],
-    "Azure": ["AWS", "GCP"],
+    "Azure": ["AWS", "GCP", ".NET"],
     "Scikit-learn": ["Python", "NLP", "spaCy", "Pandas", "NumPy", "PyTorch", "TensorFlow"],
     "spaCy": ["NLP", "Python", "Scikit-learn", "LLM Integration"],
     "NLP": ["spaCy", "Scikit-learn", "LLM Integration", "Python"],
@@ -169,4 +172,3 @@ def get_related_skills(skill: str) -> list[str]:
     """Return ecosystem-adjacent skills for partial skill matching and gap guidance."""
     canonical = normalize_skill_name(skill)
     return SKILL_ADJACENCY_MAP.get(canonical, [])
-

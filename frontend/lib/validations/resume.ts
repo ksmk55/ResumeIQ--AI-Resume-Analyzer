@@ -147,6 +147,12 @@ export function validateResumeBuffer(
   return { valid: true, fileType: "docx" };
 }
 
+export function sanitizeResumeFileName(fileName: string): string {
+  const leaf = fileName.split(/[/\\]/).pop() ?? "";
+  const cleaned = leaf.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return cleaned || "resume";
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

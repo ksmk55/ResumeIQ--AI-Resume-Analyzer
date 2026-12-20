@@ -67,3 +67,21 @@ body {
 .animate-fade-up {
   animation: fadeSlideUp 280ms ease-out both;
 }
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+}

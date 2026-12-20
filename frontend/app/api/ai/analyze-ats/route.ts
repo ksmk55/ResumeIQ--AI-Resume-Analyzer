@@ -2,7 +2,7 @@ import { metric } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/db/errors";
-import { BadRequestError } from "@/lib/db/ownership";
+import { assertValidObjectId, BadRequestError } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { runAtsAnalysisSchema } from "@/lib/validations/analysis";
@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const authUser = await requireApiAuth();
-    enforceRateLimit(request, "ai:analyze-ats", 25, 60 * 60 * 1000);
+    enforceRateLimit(request, "ai:analyze-ats", 25, 60 * 60 * 1000, authUser.id);
 
     let rawBody: unknown;
     try {
@@ -38,7 +38,9 @@ export async function POST(request: NextRequest) {
     const atsResult = await analyzeResumeAtsViaAiService({
       extractedText: resume.extractedText,
       fileType: resume.fileType,
+      pageCount: resume.pageCount ?? 1,
       targetRole: parsedBody.targetRole || undefined,
+      parsedData: resume.parsedData,
     });
 
     const baseTitle =
@@ -49,11 +51,21 @@ export async function POST(request: NextRequest) {
     const resolvedTitle = baseTitle.slice(0, 180).trim();
 
     await connectToDatabase();
+    const resumeObjectId = assertValidObjectId(parsedBody.resumeId, "resume");
+    const ownerObjectId = assertValidObjectId(authUser.id, "user");
+    const mergedWarnings = Array.from(
+      new Set([
+        ...(resume.securityWarnings ?? []),
+        ...(atsResult.securityWarnings ?? []),
+      ])
+    );
 
     const [, analysisDoc] = await Promise.all([
-      ResumeModel.findByIdAndUpdate(parsedBody.resumeId, {
-        $set: { parsedData: atsResult.parsedData },
-      }),
+      ResumeModel.findOneAndUpdate(
+        { _id: resumeObjectId, userId: ownerObjectId },
+        { $set: { parsedData: atsResult.parsedData } },
+        { runValidators: true, returnDocument: "after" }
+      ),
       AnalysisModel.create({
         userId: authUser.id,
         resumeId: parsedBody.resumeId,
@@ -80,6 +92,7 @@ export async function POST(request: NextRequest) {
         strengths: atsResult.strengths,
         weaknesses: atsResult.weaknesses,
         missingInformation: atsResult.missingInformation,
+        securityWarnings: mergedWarnings,
       }),
     ]);
 
@@ -106,6 +119,7 @@ export async function POST(request: NextRequest) {
         strengths: analysisDoc.strengths,
         weaknesses: analysisDoc.weaknesses,
         missingInformation: analysisDoc.missingInformation,
+        securityWarnings: analysisDoc.securityWarnings,
         createdAt: analysisDoc.createdAt ?? new Date(),
       },
       {

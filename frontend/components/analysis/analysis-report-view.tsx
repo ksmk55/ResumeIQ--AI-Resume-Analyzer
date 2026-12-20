@@ -19,6 +19,8 @@ import {
   Mail,
   MapPin,
   Phone,
+  Printer,
+  ShieldAlert,
   Sparkles,
   User,
 } from "lucide-react";
@@ -32,11 +34,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { FormattedDate } from "@/components/ui/formatted-date";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { buildMarkdownReport } from "@/lib/mock-data";
-import { formatDateTime } from "@/lib/utils";
+import { buildMarkdownReport } from "@/lib/reports";
 import type { AnalysisSummary, ApiResponse } from "@/types";
 
 const LazyAtsBreakdownChart = dynamic(
@@ -65,14 +67,18 @@ export function AnalysisReportView({
   const [enhancedState, setEnhancedState] = useState<{
     id: string;
     value: AnalysisSummary;
+    providerLabel?: string;
   } | null>(null);
   const [enhancing, setEnhancing] = useState(false);
-  const [providerLabel, setProviderLabel] = useState<string | null>(null);
 
   const analysis =
     enhancedState && enhancedState.id === initialAnalysis.id
       ? enhancedState.value
       : initialAnalysis;
+  const activeProviderLabel =
+    enhancedState && enhancedState.id === initialAnalysis.id
+      ? (enhancedState.providerLabel ?? null)
+      : null;
 
   const allowAiEnhance = !analysis.id.startsWith("anl_");
   const { parsedData } = analysis;
@@ -99,8 +105,8 @@ export function AnalysisReportView({
       setEnhancedState({
         id: initialAnalysis.id,
         value: json.data.analysis,
+        providerLabel: `${json.data.provider} · ${json.data.model}`,
       });
-      setProviderLabel(`${json.data.provider} · ${json.data.model}`);
       toast({
         variant: "success",
         title: "AI recommendations generated",
@@ -154,11 +160,11 @@ export function AnalysisReportView({
                   ? "Job Description Match"
                   : "ATS Heuristic Audit"}
               </Badge>
-              {providerLabel ? (
-                <Badge variant="success">AI: {providerLabel}</Badge>
+              {activeProviderLabel ? (
+                <Badge variant="success">AI: {activeProviderLabel}</Badge>
               ) : null}
               <span className="text-xs text-[var(--muted-foreground)]">
-                {analysis.resumeFileName} · {formatDateTime(analysis.createdAt)}
+                {analysis.resumeFileName} · <FormattedDate value={analysis.createdAt} />
               </span>
             </div>
             <h2 className="text-xl font-bold sm:text-2xl">{analysis.title}</h2>
@@ -169,6 +175,18 @@ export function AnalysisReportView({
                   "Application-specific heuristic score across structure, keywords, and formatting — not a certified employer ATS score or guarantee."}
               </span>
             </div>
+            {analysis.securityWarnings && analysis.securityWarnings.length > 0 ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+              >
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <div>
+                  <span className="font-semibold">Security note: </span>
+                  {analysis.securityWarnings.join(" · ")}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex shrink-0 flex-col items-start gap-3 md:items-end">
@@ -183,7 +201,7 @@ export function AnalysisReportView({
                 </span>
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="no-print flex flex-wrap items-center gap-2">
               {allowAiEnhance ? (
                 <Button
                   size="sm"
@@ -202,10 +220,89 @@ export function AnalysisReportView({
                 <Download className="h-3.5 w-3.5" />
                 Download Report (.md)
               </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.print()}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Print / PDF
+              </Button>
             </div>
           </div>
         </CardContent>
       </Card>
+
+      {analysis.analysisType === "job_match" ? (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Job Alignment Summary</CardTitle>
+                <CardDescription>
+                  {[analysis.jobTitle, analysis.companyName].filter(Boolean).join(" · ") ||
+                    "Job Description Benchmark"}
+                </CardDescription>
+              </div>
+              {typeof analysis.cosineSimilarity === "number" ? (
+                <Badge variant="outline">
+                  TF-IDF Cosine: {(analysis.cosineSimilarity * 100).toFixed(1)}%
+                </Badge>
+              ) : null}
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Matched Skills ({analysis.matchedSkills.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {analysis.matchedSkills.length > 0 ? (
+                  analysis.matchedSkills.map((skill, idx) => (
+                    <Badge key={`${skill}-${idx}`} variant="success">
+                      {skill}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-xs text-[var(--muted-foreground)]">None</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                Partially Matched ({analysis.partiallyMatchedSkills.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {analysis.partiallyMatchedSkills.length > 0 ? (
+                  analysis.partiallyMatchedSkills.map((skill, idx) => (
+                    <Badge key={`${skill}-${idx}`} variant="warning">
+                      {skill}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-xs text-[var(--muted-foreground)]">None</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">
+                Missing Skills ({analysis.missingSkills.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {analysis.missingSkills.length > 0 ? (
+                  analysis.missingSkills.map((skill, idx) => (
+                    <Badge key={`${skill}-${idx}`} variant="destructive">
+                      {skill}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-xs text-[var(--muted-foreground)]">None</span>
+                )}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Score Breakdown + Chart */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -258,8 +355,8 @@ export function AnalysisReportView({
                   Identified Strengths
                 </h4>
                 <ul className="mt-2 space-y-1.5 text-sm text-[var(--muted-foreground)]">
-                  {analysis.strengths.map((item) => (
-                    <li key={item} className="flex items-start gap-2">
+                  {analysis.strengths.map((item, idx) => (
+                    <li key={`${item}-${idx}`} className="flex items-start gap-2">
                       <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
                       <span>{item}</span>
                     </li>
@@ -278,8 +375,8 @@ export function AnalysisReportView({
                     <li>No critical missing fields or formatting gaps detected.</li>
                   ) : (
                     [...analysis.missingInformation, ...analysis.weaknesses].map(
-                      (item) => (
-                        <li key={item} className="flex items-start gap-2">
+                      (item, idx) => (
+                        <li key={`${item}-${idx}`} className="flex items-start gap-2">
                           <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
                           <span>{item}</span>
                         </li>
@@ -378,8 +475,8 @@ export function AnalysisReportView({
                   </h4>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {parsedData.technicalSkills.length > 0 ? (
-                      parsedData.technicalSkills.map((skill) => (
-                        <Badge key={skill} variant="default">
+                      parsedData.technicalSkills.map((skill, idx) => (
+                        <Badge key={`${skill}-${idx}`} variant="default">
                           {skill}
                         </Badge>
                       ))
@@ -397,8 +494,8 @@ export function AnalysisReportView({
                   </h4>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {parsedData.softSkills.length > 0 ? (
-                      parsedData.softSkills.map((skill) => (
-                        <Badge key={skill} variant="secondary">
+                      parsedData.softSkills.map((skill, idx) => (
+                        <Badge key={`${skill}-${idx}`} variant="secondary">
                           {skill}
                         </Badge>
                       ))
@@ -416,8 +513,8 @@ export function AnalysisReportView({
                       Top Extracted Keywords ({analysis.extractedKeywords.length})
                     </h4>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {analysis.extractedKeywords.slice(0, 14).map((kw) => (
-                        <Badge key={kw} variant="outline">
+                      {analysis.extractedKeywords.slice(0, 14).map((kw, idx) => (
+                        <Badge key={`${kw}-${idx}`} variant="outline">
                           {kw}
                         </Badge>
                       ))}
@@ -459,8 +556,8 @@ export function AnalysisReportView({
                       </Badge>
                     </div>
                     <ul className="mt-3 space-y-1.5 text-sm text-[var(--muted-foreground)]">
-                      {exp.highlights.map((bullet) => (
-                        <li key={bullet} className="flex items-start gap-2">
+                      {exp.highlights.map((bullet, bIdx) => (
+                        <li key={`${bullet}-${bIdx}`} className="flex items-start gap-2">
                           <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--primary)]" />
                           <span>{bullet}</span>
                         </li>
@@ -487,9 +584,9 @@ export function AnalysisReportView({
                     No dedicated projects section detected.
                   </p>
                 ) : (
-                  parsedData.projects.map((proj) => (
+                  parsedData.projects.map((proj, pIdx) => (
                     <div
-                      key={proj.name}
+                      key={`${proj.name}-${pIdx}`}
                       className="rounded-xl border border-[var(--border)] p-3.5"
                     >
                       <h4 className="text-sm font-semibold">{proj.name}</h4>
@@ -497,8 +594,8 @@ export function AnalysisReportView({
                         {proj.description}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {proj.technologies.map((tech) => (
-                          <Badge key={tech} variant="secondary">
+                        {proj.technologies.map((tech, tIdx) => (
+                          <Badge key={`${tech}-${tIdx}`} variant="secondary">
                             {tech}
                           </Badge>
                         ))}
@@ -551,8 +648,8 @@ export function AnalysisReportView({
                 <CardContent>
                   {parsedData.certifications.length > 0 ? (
                     <div className="flex flex-wrap gap-2">
-                      {parsedData.certifications.map((cert) => (
-                        <Badge key={cert} variant="success">
+                      {parsedData.certifications.map((cert, cIdx) => (
+                        <Badge key={`${cert}-${cIdx}`} variant="success">
                           {cert}
                         </Badge>
                       ))}
@@ -577,8 +674,8 @@ export function AnalysisReportView({
               </CardContent>
             </Card>
           ) : (
-            analysis.recommendations.map((rec) => (
-            <Card key={rec.id}>
+            analysis.recommendations.map((rec, rIdx) => (
+            <Card key={`${rec.id}-${rIdx}`}>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2 text-base">
@@ -621,8 +718,8 @@ export function AnalysisReportView({
               </CardContent>
             </Card>
           ) : (
-            analysis.skillGaps.map((gap) => (
-              <Card key={gap.skill}>
+            analysis.skillGaps.map((gap, gIdx) => (
+              <Card key={`${gap.skill}-${gIdx}`}>
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between gap-2">
                     <CardTitle className="text-base">{gap.skill}</CardTitle>
@@ -644,8 +741,8 @@ export function AnalysisReportView({
                       Recommended Learning Topics
                     </p>
                     <ul className="mt-2 space-y-1.5 text-sm">
-                      {gap.learningTopics.map((topic) => (
-                        <li key={topic} className="flex items-start gap-2">
+                      {gap.learningTopics.map((topic, lIdx) => (
+                        <li key={`${topic}-${lIdx}`} className="flex items-start gap-2">
                           <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--primary)]" />
                           <span>{topic}</span>
                         </li>

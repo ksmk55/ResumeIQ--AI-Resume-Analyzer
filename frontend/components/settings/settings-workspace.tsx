@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Monitor,
@@ -27,6 +29,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { FormattedDate } from "@/components/ui/formatted-date";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -62,6 +65,10 @@ export function SettingsWorkspace({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [showCurPw, setShowCurPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const themeRequestIdRef = useRef(0);
 
   const profileForm = useForm<ProfileUpdateInput>({
     resolver: zodResolver(profileUpdateSchema),
@@ -142,23 +149,41 @@ export function SettingsWorkspace({
   };
 
   const handleThemeSelect = async (choice: ThemePreference) => {
+    const requestId = ++themeRequestIdRef.current;
     setTheme(choice);
+    const label = choice.charAt(0).toUpperCase() + choice.slice(1);
     try {
       const response = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ themePreference: choice }),
       });
-      if (response.ok) {
-        await updateSession({ themePreference: choice });
+      if (requestId !== themeRequestIdRef.current) return;
+
+      if (!response.ok) {
+        toast({
+          variant: "error",
+          title: `Theme set to ${label} locally`,
+          description: "Could not sync theme preference to your account.",
+        });
+        return;
       }
+
+      await updateSession({ themePreference: choice });
+      if (requestId !== themeRequestIdRef.current) return;
+
+      toast({
+        variant: "info",
+        title: `Theme set to ${label}`,
+      });
     } catch {
-      // Theme still applies immediately in local storage even if offline
+      if (requestId !== themeRequestIdRef.current) return;
+      toast({
+        variant: "error",
+        title: `Theme set to ${label} locally`,
+        description: "Network error prevented saving theme preference to your account.",
+      });
     }
-    toast({
-      variant: "info",
-      title: `Theme set to ${choice.charAt(0).toUpperCase() + choice.slice(1)}`,
-    });
   };
 
   const handleDeleteAccount = async () => {
@@ -219,9 +244,17 @@ export function SettingsWorkspace({
             >
               <div className="space-y-1.5">
                 <Label htmlFor="settings-name">Full Name</Label>
-                <Input id="settings-name" {...profileForm.register("name")} />
+                <Input
+                  id="settings-name"
+                  maxLength={100}
+                  aria-invalid={Boolean(profileForm.formState.errors.name)}
+                  aria-describedby={
+                    profileForm.formState.errors.name ? "settings-name-error" : undefined
+                  }
+                  {...profileForm.register("name")}
+                />
                 {profileForm.formState.errors.name ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p id="settings-name-error" className="text-xs text-red-600 dark:text-red-400">
                     {profileForm.formState.errors.name.message}
                   </p>
                 ) : null}
@@ -236,7 +269,8 @@ export function SettingsWorkspace({
                   readOnly
                 />
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  Primary email used for authentication and notifications.
+                  Primary email used for authentication · Joined{" "}
+                  <FormattedDate value={profile.createdAt} />
                 </p>
               </div>
 
@@ -273,14 +307,33 @@ export function SettingsWorkspace({
             >
               <div className="space-y-1.5">
                 <Label htmlFor="settings-cur-pw">Current Password</Label>
-                <Input
-                  id="settings-cur-pw"
-                  type="password"
-                  disabled={!isCredentialsAccount}
-                  {...passwordForm.register("currentPassword")}
-                />
+                <div className="relative">
+                  <Input
+                    id="settings-cur-pw"
+                    type={showCurPw ? "text" : "password"}
+                    disabled={!isCredentialsAccount}
+                    aria-invalid={Boolean(passwordForm.formState.errors.currentPassword)}
+                    aria-describedby={
+                      passwordForm.formState.errors.currentPassword
+                        ? "settings-cur-pw-error"
+                        : undefined
+                    }
+                    className="pr-10"
+                    {...passwordForm.register("currentPassword")}
+                  />
+                  {isCredentialsAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowCurPw((prev) => !prev)}
+                      aria-label={showCurPw ? "Hide current password" : "Show current password"}
+                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                    >
+                      {showCurPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  ) : null}
+                </div>
                 {passwordForm.formState.errors.currentPassword ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p id="settings-cur-pw-error" className="text-xs text-red-600 dark:text-red-400">
                     {passwordForm.formState.errors.currentPassword.message}
                   </p>
                 ) : null}
@@ -288,14 +341,33 @@ export function SettingsWorkspace({
 
               <div className="space-y-1.5">
                 <Label htmlFor="settings-new-pw">New Password</Label>
-                <Input
-                  id="settings-new-pw"
-                  type="password"
-                  disabled={!isCredentialsAccount}
-                  {...passwordForm.register("newPassword")}
-                />
+                <div className="relative">
+                  <Input
+                    id="settings-new-pw"
+                    type={showNewPw ? "text" : "password"}
+                    disabled={!isCredentialsAccount}
+                    aria-invalid={Boolean(passwordForm.formState.errors.newPassword)}
+                    aria-describedby={
+                      passwordForm.formState.errors.newPassword
+                        ? "settings-new-pw-error"
+                        : undefined
+                    }
+                    className="pr-10"
+                    {...passwordForm.register("newPassword")}
+                  />
+                  {isCredentialsAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPw((prev) => !prev)}
+                      aria-label={showNewPw ? "Hide new password" : "Show new password"}
+                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                    >
+                      {showNewPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  ) : null}
+                </div>
                 {passwordForm.formState.errors.newPassword ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p id="settings-new-pw-error" className="text-xs text-red-600 dark:text-red-400">
                     {passwordForm.formState.errors.newPassword.message}
                   </p>
                 ) : null}
@@ -303,14 +375,42 @@ export function SettingsWorkspace({
 
               <div className="space-y-1.5">
                 <Label htmlFor="settings-confirm-pw">Confirm New Password</Label>
-                <Input
-                  id="settings-confirm-pw"
-                  type="password"
-                  disabled={!isCredentialsAccount}
-                  {...passwordForm.register("confirmPassword")}
-                />
+                <div className="relative">
+                  <Input
+                    id="settings-confirm-pw"
+                    type={showConfirmPw ? "text" : "password"}
+                    disabled={!isCredentialsAccount}
+                    aria-invalid={Boolean(passwordForm.formState.errors.confirmPassword)}
+                    aria-describedby={
+                      passwordForm.formState.errors.confirmPassword
+                        ? "settings-confirm-pw-error"
+                        : undefined
+                    }
+                    className="pr-10"
+                    {...passwordForm.register("confirmPassword")}
+                  />
+                  {isCredentialsAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPw((prev) => !prev)}
+                      aria-label={
+                        showConfirmPw ? "Hide confirm password" : "Show confirm password"
+                      }
+                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                    >
+                      {showConfirmPw ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
                 {passwordForm.formState.errors.confirmPassword ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p
+                    id="settings-confirm-pw-error"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
                     {passwordForm.formState.errors.confirmPassword.message}
                   </p>
                 ) : null}
@@ -391,11 +491,11 @@ export function SettingsWorkspace({
               <div>
                 <p className="text-sm font-semibold">Google OAuth</p>
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  One-click sign-in via Auth.js
+                  Sign-in provider associated with this account
                 </p>
               </div>
               <Badge variant={!isCredentialsAccount ? "success" : "secondary"}>
-                {!isCredentialsAccount ? "Active" : "Available"}
+                {!isCredentialsAccount ? "Active" : "Not linked"}
               </Badge>
             </div>
           </CardContent>
@@ -436,7 +536,8 @@ export function SettingsWorkspace({
         description="This action cannot be undone. Type DELETE below to confirm removing all stored resumes and analysis records."
         confirmLabel={deletingAccount ? "Deleting..." : "Permanently Delete"}
         destructive
-        disabled={deleteConfirmText !== "DELETE" || deletingAccount}
+        disabled={deleteConfirmText !== "DELETE"}
+        busy={deletingAccount}
       >
         <div className="space-y-1.5">
           <Label htmlFor="confirm-delete-input">Type DELETE to confirm</Label>
@@ -444,6 +545,12 @@ export function SettingsWorkspace({
             id="confirm-delete-input"
             value={deleteConfirmText}
             onChange={(e) => setDeleteConfirmText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && deleteConfirmText === "DELETE" && !deletingAccount) {
+                e.preventDefault();
+                void handleDeleteAccount();
+              }
+            }}
             placeholder="DELETE"
           />
         </div>

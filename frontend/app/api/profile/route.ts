@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
 } from "@/lib/db/ownership";
 import { connectToDatabase } from "@/lib/mongodb";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import {
   deleteAccountSchema,
   profilePatchSchema,
@@ -50,6 +51,7 @@ export async function GET() {
 export async function PATCH(request: NextRequest) {
   try {
     const authUser = await requireApiAuth();
+    enforceRateLimit(request, "profile:patch", 15, 15 * 60 * 1000, authUser.id);
 
     let rawBody: unknown;
     try {
@@ -93,6 +95,7 @@ export async function PATCH(request: NextRequest) {
         throw new UnauthorizedError("Current password is incorrect.");
       }
       user.passwordHash = await hashPassword(parsed.newPassword);
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     }
 
     await user.save();
@@ -108,6 +111,7 @@ export async function PATCH(request: NextRequest) {
           provider: user.provider,
           profileImage: user.profileImage ?? null,
           themePreference: user.themePreference,
+          tokenVersion: user.tokenVersion ?? 0,
           createdAt: user.createdAt.toISOString(),
           updatedAt: user.updatedAt.toISOString(),
         },
@@ -122,6 +126,7 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const authUser = await requireApiAuth();
+    enforceRateLimit(request, "profile:delete", 5, 15 * 60 * 1000, authUser.id);
 
     let rawBody: unknown;
     try {
